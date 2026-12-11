@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Inked Feather Publication</title>
+  <meta name="description" content="Books from Inked Feather Publication in hardcover, paperback and e-book, shipped from the warehouse nearest you.">
+  <meta name="theme-color" content="#f4efe3">
+  <link rel="icon" type="image/png" href="assets/logo-feather.webp">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css?v=14">
+</head>
+<body>
+  <a class="skip" href="#main" onclick="event.preventDefault(); document.getElementById('main').focus();">Skip to content</a>
+  <p class="strip">Free delivery over ₹499 · Sample offer <strong>FIRSTPAGE10</strong></p>
+  <header id="topbar" class="topbar">
+    <div class="wrap topbar-row">
+      <nav class="topnav" aria-label="Main">
+        <a href="#/books" data-tab="books" data-action="pick-format" data-format="all">Books</a>
+        <a href="#/books" data-action="pick-format" data-format="hardcover">Hardcover</a>
+        <a href="#/books" data-action="pick-format" data-format="paperback">Paperback</a>
+        <a href="#/books" data-action="pick-format" data-format="ebook">E-books</a>
+        <a href="#/authors" data-tab="authors">Authors</a>
+        <a href="#/warehouses" data-tab="warehouses">Warehouses</a>
+      </nav>
+      <button type="button" class="icon-btn search-btn" data-action="open-search" data-icon="search" aria-label="Search books"></button>
+      <a class="brand" href="#/"><img src="assets/wordmark.webp?v=2" alt="Inked Feather Publication" width="760" height="196"></a>
+      <div class="tools">
+        <div class="header-search" data-header-search></div>
+        <a class="icon-btn orders-btn" href="#/orders" data-icon="box" aria-label="Your orders"></a>
+        <button type="button" class="icon-btn cart-btn" data-action="open-cart" data-icon="bag" aria-label="Open cart"><span class="badge" data-count hidden>0</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1"></main>
+
+  <footer class="footer">
+    <div class="footer-panel">
+      <div class="wrap footer-top">
+        <div class="footer-brand">
+          <a href="#/" aria-label="Inked Feather Publication, home"><img src="assets/logo-feather.webp" alt="" width="720" height="564" loading="lazy">
+          <span>Inked Feather</span><small>Publication</small></a>
+          <p>Books in hardcover, paperback and e-book, packed at the warehouse nearest you.</p>
+        </div>
+        <div class="footer-book" aria-hidden="true" data-footer-book></div>
+        <form class="news" data-form="news" novalidate>
+          <h2>Join our mailing list</h2>
+          <p>New titles and offers, sent to your inbox.</p>
+          <div class="field">
+            <label class="sr-only" for="news-email">Email address</label>
+            <div class="news-row"><input id="news-email" name="email" type="email" autocomplete="email" placeholder="Email address">
+            <button type="submit" class="btn btn-solid">Subscribe</button></div>
+            <p class="field-error" role="alert" hidden></p>
+          </div>
+        </form>
+      </div>
+      <div class="wrap footer-cols">
+          <nav aria-label="Explore"><h2>Explore</h2>
+            <a href="#/info/about">About us</a>
+            <a href="#/authors">Our authors</a>
+            <a href="#/info/publishing">Getting published</a>
+          </nav>
+          <nav aria-label="Customer support"><h2>Customer support</h2>
+            <a href="#/info/faqs">FAQs</a>
+            <a href="#/info/contact">Contact us</a>
+            <a href="#/info/shipping">Shipping and delivery</a>
+            <a href="#/info/returns">Returns and cancellations</a>
+          </nav>
+          <nav aria-label="Trade customers"><h2>Trade customers</h2>
+            <a href="#/info/trade">Sales and distribution</a>
+            <a href="#/info/how-to-order">How to order</a>
+            <a href="#/info/catalogue">Trade catalogue</a>
+          </nav>
+          <nav aria-label="Policies"><h2>Policies</h2>
+            <a href="#/info/terms">Terms of service</a>
+            <a href="#/info/privacy">Privacy policy</a>
+            <a href="#/info/cookies">Cookie policy</a>
+          </nav>
+          <div class="footer-contact"><h2>Address</h2><p>Office address to come from the client.</p>
+            <h2>Contact</h2><p>hello@inkedfeather.example</p><p>Phone number to come.</p></div>
+      </div>
+    </div>
+    <div class="footer-base">
+      <div class="wrap"><p>© 2026 Inked Feather Publication</p><p>UPI · Card · Cash on delivery · INR</p>
+        <p>Design mockup. Titles, authors, prices and stock are samples.</p></div>
+    </div>
+  </footer>
+
+  <div id="buybar" class="buybar" inert></div>
+  <nav class="tabbar" aria-label="Sections">
+    <a href="#/" data-tab="home" data-icon="home"><span>Home</span></a>
+    <a href="#/books" data-tab="books" data-icon="books"><span>Books</span></a>
+    <a href="#/orders" data-tab="orders" data-icon="box"><span>Orders</span></a>
+  </nav>
+  <dialog id="sheet" class="sheet"></dialog>
+  <dialog id="offer" class="offer" aria-labelledby="offer-title"></dialog>
+  <dialog id="reader" class="reader" aria-label="Free sample pages"></dialog>
+  <div id="toast" class="toast" role="status"></div>
+
+  <script src="js/data.js?v=14"></script>
+  <script src="js/covers.js?v=14"></script>
+  <script src="js/samples.js?v=14"></script>
+  <script src="js/ui.js?v=14"></script>
+  <script src="js/search.js?v=14"></script>
+  <script src="js/reader.js?v=14"></script>
+  <script src="js/views.js?v=14"></script>
+  <script src="js/app.js?v=14"></script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 680" role="img" aria-label="Inked Feather Publication Logo">
+  <title>Inked Feather Publication Logo</title>
+  <desc>A silver quill feather dripping navy ink above the words INKED FEATHER, with PUBLICATION beneath, set over a navy and black ink splash.</desc>
+  <defs>
+    <linearGradient id="feather" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f3f4f6"/>
+      <stop offset="0.55" stop-color="#9ca3af"/>
+      <stop offset="1" stop-color="#374151"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1e3a5f"/>
+      <stop offset="1" stop-color="#0b1a2e"/>
+    </linearGradient>
+  </defs>
+  <style>
+    :root {
+      --ink-navy: #14283f;
+      --ink-blue: #1e3a5f;
+      --gold: #b8a07a;
+    }
+    .navy { fill: var(--ink-navy); }
+    .gold { fill: var(--gold); }
+    .title { font-family: 'Cinzel Decorative', 'Playfair Display', Georgia, 'Times New Roman', serif; font-weight: 700; }
+    .sub { font-family: 'Montserrat', 'Helvetica Neue', Arial, sans-serif; font-weight: 700; }
+  </style>
+
+  <!-- Quill feather -->
+  <path d="M240 375 C330 300 470 160 645 12" fill="none" stroke="var(--gold)" stroke-width="6" stroke-linecap="round"/>
+  <path d="M300 340 C330 220 430 90 652 8 C645 110 580 250 430 330 C385 352 330 352 300 340 Z" fill="url(#feather)"/>
+  <g fill="none" stroke="#374151" stroke-width="1.5" opacity="0.6">
+    <path d="M330 300 Q370 240 430 210"/>
+    <path d="M370 260 Q410 200 480 170"/>
+    <path d="M410 230 Q450 175 530 135"/>
+    <path d="M450 200 Q500 150 590 100"/>
+    <path d="M495 170 Q540 125 620 70"/>
+    <path d="M310 320 Q380 300 470 280"/>
+    <path d="M380 330 Q460 310 560 260"/>
+  </g>
+  <path d="M480 280 C540 230 610 180 640 60 C660 150 600 260 520 310 Z" fill="var(--ink-blue)" opacity="0.8"/>
+  <path d="M238 376 L255 340 L276 346 Z" fill="#9ca3af" stroke="#374151" stroke-width="2" stroke-linejoin="round"/>
+
+  <!-- Gold flourish strokes -->
+  <path d="M320 125 Q380 60 432 72" fill="none" stroke="var(--gold)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M430 335 Q500 300 530 255" fill="none" stroke="var(--gold)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M105 355 Q140 330 210 345" fill="none" stroke="var(--ink-navy)" stroke-width="4" stroke-linecap="round"/>
+
+  <!-- Ink drips -->
+  <path d="M548 190 C560 175 585 178 592 200 L594 275 C600 290 600 300 594 306 C586 312 574 306 573 296 L572 228 C560 220 540 205 548 190 Z" fill="url(#ink)"/>
+  <ellipse cx="589" cy="330" rx="7" ry="10" fill="var(--ink-blue)"/>
+  <path d="M608 160 C622 150 640 160 638 178 L636 235 C640 250 640 262 632 266 C624 270 616 262 616 252 L614 190 C606 184 602 170 608 160 Z" fill="url(#ink)"/>
+  <ellipse cx="624" cy="282" rx="6" ry="9" fill="var(--ink-blue)"/>
+  <path d="M460 360 Q530 350 600 362 Q530 372 460 360 Z" fill="var(--ink-blue)"/>
+
+  <!-- Wordmark -->
+  <text class="title gold" x="5" y="510" font-size="150" textLength="750" lengthAdjust="spacingAndGlyphs">INKED FEATHER</text>
+  <text class="title navy" x="0" y="505" font-size="150" textLength="750" lengthAdjust="spacingAndGlyphs">INKED FEATHER</text>
+  <text class="sub navy" x="545" y="533" text-anchor="middle" font-size="40" textLength="300" lengthAdjust="spacing">PUBLICATION</text>
+
+  <!-- Ink splash -->
+  <path d="M95 560 C140 520 200 530 250 548 C300 500 360 520 380 560 C420 540 470 530 520 560 C560 545 600 560 600 572 C570 575 560 590 540 600 C520 620 500 640 470 650 C440 660 420 640 400 630 C370 650 340 660 320 640 C290 650 270 630 260 610 C230 620 200 610 180 600 C150 605 120 590 95 560 Z" fill="url(#ink)" opacity="0.92"/>
+  <path d="M300 600 C340 580 380 600 390 620 C350 630 320 625 300 600 Z" fill="#0b1a2e"/>
+  <circle cx="150" cy="600" r="5" fill="var(--ink-blue)"/>
+  <circle cx="240" cy="590" r="9" fill="var(--ink-blue)"/>
+  <circle cx="430" cy="520" r="4" fill="var(--ink-blue)"/>
+  <circle cx="100" cy="630" r="3" fill="var(--ink-navy)"/>
+  <circle cx="120" cy="670" r="3" fill="var(--ink-navy)"/>
+</svg>
