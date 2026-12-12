@@ -357,7 +357,7 @@
     if (buyMain) {
       buyMain.dataset.format = format;
       buyMain.disabled = soldOut;
-      buyMain.textContent = soldOut ? 'Out of stock' : `Add to cart, ${U.money(b.prices[format])}`;
+      buyMain.textContent = soldOut ? 'Out of stock' : `Add to cart ${U.money(b.prices[format])}`;
     }
     buybar.querySelectorAll('[data-format]').forEach((btn) => { btn.dataset.format = format; });
     syncBuybar();
