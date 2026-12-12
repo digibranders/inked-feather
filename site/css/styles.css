@@ -468,7 +468,7 @@ legend { font-weight: 600; font-size: .9rem; padding: 0; margin-bottom: 8px; }
 .reviews-note { margin: 6px 0 14px; color: var(--rating-muted); font-size: .78rem; line-height: 1.45; }
 .review-preview-list { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(270px, 84%); gap: 12px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; scroll-snap-type: x mandatory; }
 .review-preview-list::-webkit-scrollbar { display: none; }
-.review-card { display: flex; flex-direction: column; min-width: 0; padding: 16px; background: var(--rating-surface); scroll-snap-align: start; }
+.review-card { display: flex; flex-direction: column; min-width: 0; padding: 16px; border: 1px solid var(--rating-border); border-radius: 16px; background: var(--rating-surface); scroll-snap-align: start; }
 .review-card-head { display: flex; align-items: center; gap: 10px; }
 .review-rating { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 5px 8px; border-radius: 8px; background: var(--rating-green); color: #fff; font-size: .8rem; font-weight: 700; line-height: 1; }
 .review-rating span { color: #fff; }
