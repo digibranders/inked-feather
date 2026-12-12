@@ -101,15 +101,21 @@
 
     function openDetail(id) {
       detail.innerHTML = openBook(D.bookById(id));
+      detail.scrollTop = 0;
       box.dataset.view = 'detail';
       shelfView.inert = true;
       detail.inert = false;
       back.tabIndex = 0;
       back.focus({ preventScroll: true });
+      if (root.matchMedia('(max-width: 719px)').matches) {
+        document.body.dataset.heroDetail = 'true';
+        root.scrollTo({ top: root.scrollY + box.getBoundingClientRect().top, behavior: 'smooth' });
+      }
     }
 
     function closeDetail() {
       box.dataset.view = 'shelf';
+      document.body.removeAttribute('data-hero-detail');
       shelfView.inert = false;
       detail.inert = true;
       back.tabIndex = -1;
