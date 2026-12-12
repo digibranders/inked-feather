@@ -9,10 +9,18 @@
   const $ = (selector) => document.querySelector(selector);
   const main = $('#main');
   const buybar = $('#buybar');
+  const tabbar = $('.tabbar');
   const chosenFormat = {};
   let cleanup = null;
   let purchaseActions = null;
   let buybarFrame = 0;
+
+  function syncTabbar() {
+    const show = document.body.dataset.page !== 'home'
+      || root.scrollY > 24
+      || document.body.hasAttribute('data-hero-detail');
+    tabbar.classList.toggle('is-visible', show);
+  }
 
   function syncBuybar() {
     if (!purchaseActions || root.innerWidth >= 1040 || purchaseActions.querySelector('.buy-main')?.disabled) {
@@ -64,6 +72,7 @@
   /* keepPlace: re-render in place (a format or pincode change) without jumping to the top. */
   function render({ keepPlace = false } = {}) {
     if (cleanup) cleanup();
+    document.body.removeAttribute('data-hero-detail');
     const view = resolve();
     const scroll = root.scrollY;
     main.innerHTML = view.html;
@@ -76,6 +85,7 @@
     buybar.innerHTML = view.buyBar || '';
     purchaseActions = view.buyBar ? main.querySelector('.product-purchase-actions') : null;
     root.scrollTo(0, keepPlace ? scroll : 0);
+    syncTabbar();
     syncBuybar();
     if (!keepPlace) reveal(main, REVEAL);
   }
@@ -332,6 +342,13 @@
 
   document.addEventListener('click', (event) => {
     const sheet = $('#sheet');
+    const homeTab = event.target.closest('.tabbar [data-tab="home"]');
+    if (homeTab && homeTab.getAttribute('href') === location.hash) {
+      const hero = main.querySelector('.shelf-hero');
+      if (hero?.dataset.view === 'detail') hero.back();
+      else render();
+      return;
+    }
     if (!event.target.closest('.dropdown')) closeDropdowns();
     if (event.target === offerBox) return offerBox.close();
     if (event.target === sheet) return U.closeSheet(); // tap on the dimmed backdrop
@@ -459,6 +476,7 @@
       });
     }
     const y = root.scrollY;
+    syncTabbar();
     if (Math.abs(y - lastY) < 6) return;
     $('#topbar').classList.toggle('hidden', document.body.dataset.page !== 'book' && y > lastY && y > 120);
     lastY = y;
