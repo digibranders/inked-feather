@@ -95,27 +95,59 @@
       <path stroke="#8e969f" stroke-width="10" d="M114 290v262M286 290v262"/>`,
   };
 
-  /* ink: title colour. at: where the title sits. spine and stage: colours for the 3D book and hero slide. */
+  /* cloth: the binding. ink: title and border. frame: the shape of the picture. stage: the glow behind the book. */
   const STYLE = {
-    'salt-road': { ink: '#2a1a10', at: 'top', spine: '#a8441f', stage: '#7c3a20' },
-    'night-ferry': { ink: '#f6ead0', at: 'top', spine: '#0a343f', stage: '#0b3a46' },
-    attar: { ink: '#fbeee0', at: 'bottom', spine: '#5f1129', stage: '#62132c' },
-    'tide-table': { ink: '#f6ead0', at: 'top', spine: '#0f1b3a', stage: '#111e42' },
-    'monsoon-ledger': { ink: '#10231d', at: 'bottom', spine: '#4d6b5c', stage: '#3d5a4c' },
-    'small-gods': { ink: '#2a1850', at: 'top', spine: '#d99f00', stage: '#b9411d' },
-    'old-city': { ink: '#223c46', at: 'high', spine: '#9c4526', stage: '#823720' },
-    'quiet-courts': { ink: '#191a1f', at: 'top', spine: '#b9b09a', stage: '#2c2d33' },
-    'pepper-road': { ink: '#f4ead0', at: 'top', spine: '#1f3322', stage: '#223a26' },
-    'rain-kitchen': { ink: '#123c44', at: 'top', spine: '#1f5c66', stage: '#174a53' },
-    stepwell: { ink: '#2c1708', at: 'top', spine: '#8f5328', stage: '#6f3f1e' },
-    'blue-hour': { ink: '#f6ecd2', at: 'top', spine: '#17265f', stage: '#1c2e74' },
-    'cloud-collector': { ink: '#10264a', at: 'top', spine: '#4f9fc7', stage: '#1f5c84' },
-    'orange-season': { ink: '#1f3f29', at: 'top', spine: '#c9601a', stage: '#8f460f' },
-    'last-local': { ink: '#f6ead0', at: 'top', spine: '#c23b2c', stage: '#23232e' },
-    tiffin: { ink: '#fff3da', at: 'top', spine: '#9c2a1e', stage: '#8e271c' },
+    'salt-road': { cloth: '#e8d7b0', ink: '#3a2a18', frame: 'oval', spine: '#e8d7b0', stage: '#7c3a20' },
+    'night-ferry': { cloth: '#14464f', ink: '#f3e7c8', frame: 'arch', spine: '#14464f', stage: '#0b3a46' },
+    'attar': { cloth: '#7b1f3a', ink: '#f7e6d2', frame: 'oval', spine: '#7b1f3a', stage: '#62132c' },
+    'tide-table': { cloth: '#1b2a55', ink: '#f3e7c8', frame: 'arch', spine: '#1b2a55', stage: '#111e42' },
+    'monsoon-ledger': { cloth: '#cdd8c8', ink: '#1f342a', frame: 'round', spine: '#cdd8c8', stage: '#3d5a4c' },
+    'small-gods': { cloth: '#e8b323', ink: '#2b1c4d', frame: 'round', spine: '#e8b323', stage: '#b9411d' },
+    'old-city': { cloth: '#b4552f', ink: '#fbe9cd', frame: 'arch', spine: '#b4552f', stage: '#823720' },
+    'quiet-courts': { cloth: '#e6dfcd', ink: '#1a1a1f', frame: 'round', spine: '#e6dfcd', stage: '#2c2d33' },
+    'pepper-road': { cloth: '#2f4a34', ink: '#f1e6c6', frame: 'oval', spine: '#2f4a34', stage: '#223a26' },
+    'rain-kitchen': { cloth: '#d3e0da', ink: '#17434a', frame: 'round', spine: '#d3e0da', stage: '#174a53' },
+    'stepwell': { cloth: '#c98f4d', ink: '#2b1809', frame: 'arch', spine: '#c98f4d', stage: '#6f3f1e' },
+    'blue-hour': { cloth: '#25378a', ink: '#f5ecd2', frame: 'oval', spine: '#25378a', stage: '#1c2e74' },
+    'cloud-collector': { cloth: '#8ac4e2', ink: '#10264a', frame: 'round', spine: '#8ac4e2', stage: '#1f5c84' },
+    'orange-season': { cloth: '#efe3c4', ink: '#2a3e22', frame: 'oval', spine: '#efe3c4', stage: '#8f460f' },
+    'last-local': { cloth: '#1c1c26', ink: '#f3e7c8', frame: 'round', spine: '#1c1c26', stage: '#23232e' },
+    'tiffin': { cloth: '#b8392b', ink: '#fdf1d8', frame: 'round', spine: '#b8392b', stage: '#8e271c' },
+    'seven-windows': { cloth: '#b6695e', ink: '#f3e7c8', frame: 'round', spine: '#b6695e', stage: '#5b342f' },
+    'weight-of-rain': { cloth: '#273540', ink: '#f3e7c8', frame: 'round', spine: '#273540', stage: '#131a20' },
+    'threads-of-kutch': { cloth: '#49515c', ink: '#f3e7c8', frame: 'round', spine: '#49515c', stage: '#24282e' },
+    'what-sea-returned': { cloth: '#123c3a', ink: '#f3e7c8', frame: 'round', spine: '#123c3a', stage: '#091e1d' },
+    'last-tea-garden': { cloth: '#163022', ink: '#f3e7c8', frame: 'round', spine: '#163022', stage: '#0b1811' },
+    'grand-trunk': { cloth: '#aa4c2b', ink: '#f3e7c8', frame: 'round', spine: '#aa4c2b', stage: '#552615' },
+    'night-train': { cloth: '#331f34', ink: '#f3e7c8', frame: 'round', spine: '#331f34', stage: '#190f1a' },
+    'clerks-daughter': { cloth: '#353331', ink: '#f3e7c8', frame: 'round', spine: '#353331', stage: '#1a1918' },
+    'biryani-years': { cloth: '#e69211', ink: '#2a2118', frame: 'round', spine: '#e69211', stage: '#734908' },
+    'paper-kites': { cloth: '#43759a', ink: '#f3e7c8', frame: 'round', spine: '#43759a', stage: '#213a4d' },
+    'ghazal-dying-city': { cloth: '#102d28', ink: '#f3e7c8', frame: 'round', spine: '#102d28', stage: '#081614' },
+    'backwater-hours': { cloth: '#8ea66f', ink: '#2a2118', frame: 'round', spine: '#8ea66f', stage: '#475337' },
+    'cinema-kozhikode': { cloth: '#5f1114', ink: '#f3e7c8', frame: 'round', spine: '#5f1114', stage: '#2f080a' },
+    'counting-fireflies': { cloth: '#141d2e', ink: '#f3e7c8', frame: 'round', spine: '#141d2e', stage: '#0a0e17' },
+    'coconut-almanac': { cloth: '#94a55f', ink: '#2a2118', frame: 'round', spine: '#94a55f', stage: '#4a522f' },
+    'mango-letters': { cloth: '#f2981e', ink: '#2a2118', frame: 'round', spine: '#f2981e', stage: '#794c0f' },
+    'seven-spices': { cloth: '#85110e', ink: '#f3e7c8', frame: 'round', spine: '#85110e', stage: '#420807' },
+    'table-chettinad': { cloth: '#501a0b', ink: '#f3e7c8', frame: 'round', spine: '#501a0b', stage: '#280d05' },
+    'boy-painted-boats': { cloth: '#f64c3e', ink: '#f3e7c8', frame: 'round', spine: '#f64c3e', stage: '#7b261f' },
+    'ghats-of-banaras': { cloth: '#b3470b', ink: '#f3e7c8', frame: 'round', spine: '#b3470b', stage: '#592305' },
+    'forgotten-kingdoms': { cloth: '#cf9856', ink: '#2a2118', frame: 'round', spine: '#cf9856', stage: '#674c2b' },
+    'desert-hours': { cloth: '#e5913f', ink: '#2a2118', frame: 'round', spine: '#e5913f', stage: '#72481f' },
+    'fort-and-river': { cloth: '#3b352e', ink: '#f3e7c8', frame: 'round', spine: '#3b352e', stage: '#1d1a17' },
+    'monsoon-fox': { cloth: '#0a4d4e', ink: '#f3e7c8', frame: 'round', spine: '#0a4d4e', stage: '#052627' },
+    'tea-leaves-thunder': { cloth: '#142a17', ink: '#f3e7c8', frame: 'round', spine: '#142a17', stage: '#0a150b' },
+    'hornbill-sleeps': { cloth: '#5a1d27', ink: '#f3e7c8', frame: 'round', spine: '#5a1d27', stage: '#2d0e13' },
+    'chai-before-dawn': { cloth: '#975b3b', ink: '#f3e7c8', frame: 'round', spine: '#975b3b', stage: '#4b2d1d' },
+    'platform-poet': { cloth: '#1a3c3d', ink: '#f3e7c8', frame: 'round', spine: '#1a3c3d', stage: '#0d1e1e' },
   };
 
-  const art = (id) => `<svg viewBox="0 0 400 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${ART[id]()}</svg>`;
+  const art = (id) => `<svg viewBox="0 0 400 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${ART[id] ? ART[id]() : ''}</svg>`;
 
-  root.IFCovers = { art, style: (id) => STYLE[id] };
+  /* Photographic covers, where we have them. Any book without one keeps its drawn cover. */
+  const PHOTOS = new Set(['attar', 'backwater-hours', 'biryani-years', 'blue-hour', 'boy-painted-boats', 'chai-before-dawn', 'cinema-kozhikode', 'clerks-daughter', 'cloud-collector', 'coconut-almanac', 'counting-fireflies', 'desert-hours', 'forgotten-kingdoms', 'fort-and-river', 'ghats-of-banaras', 'ghazal-dying-city', 'grand-trunk', 'hornbill-sleeps', 'last-local', 'last-tea-garden', 'mango-letters', 'monsoon-fox', 'monsoon-ledger', 'night-ferry', 'night-train', 'old-city', 'orange-season', 'paper-kites', 'pepper-road', 'platform-poet', 'quiet-courts', 'rain-kitchen', 'salt-road', 'seven-spices', 'seven-windows', 'small-gods', 'stepwell', 'table-chettinad', 'tea-leaves-thunder', 'threads-of-kutch', 'tide-table', 'tiffin', 'weight-of-rain', 'what-sea-returned']);
+  const photo = (id) => (PHOTOS.has(id) ? `assets/covers/${id}.webp?v=12` : null);
+
+  root.IFCovers = { art, style: (id) => STYLE[id], photo };
 })(window);
