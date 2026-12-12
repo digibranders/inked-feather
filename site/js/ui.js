@@ -3,12 +3,26 @@
   'use strict';
   const D = root.IFData;
 
+  /* The author's photograph, round, for use beside their name. */
+  const face = (name) => {
+    const a = D.authorByName(name);
+    return a ? `<img class="face" src="assets/authors/${a.id}.webp" alt="" width="96" height="96" loading="lazy" decoding="async">` : '';
+  };
+
+  const loadFavs = () => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('if-favourites') || '[]');
+      return Array.isArray(raw) ? raw.filter((id) => D.bookById(id)) : [];
+    } catch { return []; }
+  };
+
   const state = {
     cart: [], // { bookId, format, qty }
+    favourites: loadFavs(),
     pincode: '',
     coupon: '',
     orders: [],
-    filters: { genre: 'All', format: 'all', sort: 'new', query: '' },
+    filters: { genre: 'All', format: 'all', sort: 'new', query: '', free: false },
   };
 
   const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -34,15 +48,28 @@
     truck: ['M253.57,117.78l-14-35a13.93,13.93,0,0,0-13-8.8H190V64a6,6,0,0,0-6-6H32A14,14,0,0,0,18,72V184a14,14,0,0,0,14,14H50.6a30,30,0,0,0,58.8,0h53.2a30,30,0,0,0,58.8,0H240a14,14,0,0,0,14-14V120A6,6,0,0,0,253.57,117.78ZM190,86h36.58a2,2,0,0,1,1.86,1.26L239.14,114H190ZM30,72a2,2,0,0,1,2-2H178v68H30ZM80,210a18,18,0,1,1,18-18A18,18,0,0,1,80,210Zm82.6-24H109.4a30,30,0,0,0-58.8,0H32a2,2,0,0,1-2-2V150H178v15.48A30.1,30.1,0,0,0,162.6,186ZM192,210a18,18,0,1,1,18-18A18,18,0,0,1,192,210Zm50-26a2,2,0,0,1-2,2H221.4A30.05,30.05,0,0,0,192,162c-.67,0-1.34,0-2,.07V126h52Z'],
     money: ['M128,166a38,38,0,1,0-38-38A38,38,0,0,0,128,166Zm0-64a26,26,0,1,1-26,26A26,26,0,0,1,128,102ZM240,58H16a6,6,0,0,0-6,6V192a6,6,0,0,0,6,6H240a6,6,0,0,0,6-6V64A6,6,0,0,0,240,58ZM22,108.82A54.73,54.73,0,0,0,60.82,70H195.18A54.73,54.73,0,0,0,234,108.82v38.36A54.73,54.73,0,0,0,195.18,186H60.82A54.73,54.73,0,0,0,22,147.18ZM234,96.29A42.8,42.8,0,0,1,207.71,70H234ZM48.29,70A42.8,42.8,0,0,1,22,96.29V70ZM22,159.71A42.8,42.8,0,0,1,48.29,186H22ZM207.71,186A42.8,42.8,0,0,1,234,159.71V186Z'],
     download: ['M222,144v64a6,6,0,0,1-6,6H40a6,6,0,0,1-6-6V144a6,6,0,0,1,12,0v58H210V144a6,6,0,0,1,12,0Zm-98.24,4.24a6,6,0,0,0,8.48,0l40-40a6,6,0,0,0-8.48-8.48L134,129.51V32a6,6,0,0,0-12,0v97.51L92.24,99.76a6,6,0,0,0-8.48,8.48Z'],
+    sun: ['M122,40V16a6,6,0,0,1,12,0V40a6,6,0,0,1-12,0Zm68,88a62,62,0,1,1-62-62A62.07,62.07,0,0,1,190,128Zm-12,0a50,50,0,1,0-50,50A50.06,50.06,0,0,0,178,128ZM59.76,68.24a6,6,0,1,0,8.48-8.48l-16-16a6,6,0,0,0-8.48,8.48Zm0,119.52-16,16a6,6,0,1,0,8.48,8.48l16-16a6,6,0,1,0-8.48-8.48ZM192,70a6,6,0,0,0,4.24-1.76l16-16a6,6,0,0,0-8.48-8.48l-16,16A6,6,0,0,0,192,70Zm4.24,117.76a6,6,0,0,0-8.48,8.48l16,16a6,6,0,0,0,8.48-8.48ZM46,128a6,6,0,0,0-6-6H16a6,6,0,0,0,0,12H40A6,6,0,0,0,46,128Zm82,82a6,6,0,0,0-6,6v24a6,6,0,0,0,12,0V216A6,6,0,0,0,128,210Zm112-88H216a6,6,0,0,0,0,12h24a6,6,0,0,0,0-12Z'],
+    moon: ['M232.13,143.64a6,6,0,0,0-6-1.49A90.07,90.07,0,0,1,113.86,29.85a6,6,0,0,0-7.49-7.48A102.88,102.88,0,0,0,54.48,58.68,102,102,0,0,0,197.32,201.52a102.88,102.88,0,0,0,36.31-51.89A6,6,0,0,0,232.13,143.64Zm-42,48.29a90,90,0,0,1-126-126A90.9,90.9,0,0,1,99.65,37.66,102.06,102.06,0,0,0,218.34,156.35,90.9,90.9,0,0,1,190.1,191.93Z'],
     swap: ['M222,48V96a6,6,0,0,1-6,6H168a6,6,0,0,1,0-12h33.52L183.47,72a81.51,81.51,0,0,0-57.53-24h-.46A81.5,81.5,0,0,0,68.19,71.28a6,6,0,1,1-8.38-8.58,93.38,93.38,0,0,1,65.67-26.76H126a93.45,93.45,0,0,1,66,27.53l18,18V48a6,6,0,0,1,12,0ZM187.81,184.72a81.5,81.5,0,0,1-57.29,23.34h-.46a81.51,81.51,0,0,1-57.53-24L54.48,166H88a6,6,0,0,0,0-12H40a6,6,0,0,0-6,6v48a6,6,0,0,0,12,0V174.48l18,18.05a93.45,93.45,0,0,0,66,27.53h.52a93.38,93.38,0,0,0,65.67-26.76,6,6,0,1,0-8.38-8.58Z'],
+    heart: ['M178,34c-20.65,0-38.73,8.88-50,23.89C116.73,42.88,98.65,34,78,34A60.07,60.07,0,0,0,18,94c0,29.2,18.2,59.59,54.1,90.31a334.68,334.68,0,0,0,53.06,37,6,6,0,0,0,5.68,0,334.68,334.68,0,0,0,53.06-37C219.8,153.59,238,123.2,238,94A60.07,60.07,0,0,0,178,34ZM128,209.11C111.59,199.64,30,149.72,30,94A48.05,48.05,0,0,1,78,46c20.28,0,37.31,10.83,44.45,28.27a6,6,0,0,0,11.1,0C140.69,56.83,157.72,46,178,46a48.05,48.05,0,0,1,48,48C226,149.72,144.41,199.64,128,209.11Z',
+      'M240,94c0,70-103.79,126.66-108.21,129a8,8,0,0,1-7.58,0C119.79,220.66,16,164,16,94A62.07,62.07,0,0,1,78,32c20.65,0,38.73,8.88,50,23.89C139.27,40.88,157.35,32,178,32A62.07,62.07,0,0,1,240,94Z'],
+    share: ['M176,160a39.89,39.89,0,0,0-28.62,12.09l-46.1-29.63a39.8,39.8,0,0,0,0-28.92l46.1-29.63a40,40,0,1,0-8.66-13.45l-46.1,29.63a40,40,0,1,0,0,55.82l46.1,29.63A40,40,0,1,0,176,160Zm0-128a24,24,0,1,1-24,24A24,24,0,0,1,176,32ZM64,152a24,24,0,1,1,24-24A24,24,0,0,1,64,152Zm112,72a24,24,0,1,1,24-24A24,24,0,0,1,176,224Z'],
   };
   const icon = (name) => ICONS[name].map((path, i) => `<svg class="icon${ICONS[name].length > 1 ? (i ? ' icon-solid' : ' icon-line') : ''}" viewBox="0 0 256 256" aria-hidden="true"><path d="${path}"/></svg>`).join('');
 
-  /* The front of a book: drawn art with the title set in type over it. */
+  const KINDS = { Fiction: 'A Novel', Poetry: 'Poems', Children: 'A Picture Book', Memoir: 'A Memoir', Travel: 'A Journey', 'Non-fiction': 'Non-fiction', History: 'A History' };
+
+  /* The front of a book, bound in cloth: title, a framed picture, then author and kind. */
   function cover(book) {
     const style = root.IFCovers.style(book.id);
-    return `<span class="cover title-${style.at}" style="--cover-ink:${style.ink}">${root.IFCovers.art(book.id)}
-      <span class="cover-text"><span class="cover-title">${esc(book.title)}</span><span class="cover-author">${esc(book.author)}</span></span></span>`;
+    const photo = root.IFCovers.photo(book.id);
+    if (photo) {
+      return `<span class="cover cover-photo" style="--cloth:${style.cloth}"><img src="${photo}" alt="${esc(book.title)} by ${esc(book.author)}" loading="lazy" decoding="async" draggable="false"></span>`;
+    }
+    return `<span class="cover frame-${style.frame}" style="--cloth:${style.cloth};--cover-ink:${style.ink}">
+      <span class="cover-body"><span class="cover-top"><span class="cover-title">${esc(book.title)}</span></span>
+      <span class="cover-window">${root.IFCovers.art(book.id)}</span>
+      <span class="cover-foot"><span class="cover-author">${esc(book.author)}</span><span class="cover-kind">${KINDS[book.genre] || book.genre}</span></span></span></span>`;
   }
 
   /* A standing copy: front, spine and page edge. */
@@ -62,12 +89,12 @@
       <div class="card-stage">
         <a class="card-book" href="#/book/${book.id}" tabindex="-1" aria-hidden="true">
           <span class="card-page"><span>${esc(peek)}</span></span><span class="card-front">${cover(book)}</span></a>
+        ${book.year === 2026 ? '<span class="card-new">New</span>' : ''}
         ${sample ? `<button type="button" class="card-read" data-action="read" data-book="${book.id}">Read free pages</button>` : ''}
       </div>
       <a class="card-info" href="#/book/${book.id}">
-        ${book.year === 2026 ? '<span class="card-new">New</span>' : ''}
         <span class="card-title">${esc(book.title)}</span>
-        <span class="card-author">${esc(book.author)}</span>
+        <span class="card-author">${face(book.author)}<span>${esc(book.author)}</span></span>
         <span class="card-price">From ${money(fromPrice(book))}</span>
         <span class="card-formats">${formatList(book)}</span></a>
     </article>`;
@@ -102,5 +129,5 @@
     toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
   }
 
-  root.IFUI = { state, esc, money, dayText, icon, cover, volume, bookCard, openSheet, closeSheet, toast };
+  root.IFUI = { state, esc, face, money, dayText, icon, cover, volume, bookCard, openSheet, closeSheet, toast };
 })(window);

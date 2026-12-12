@@ -7,69 +7,155 @@
 
   const GENRES = ['All', ...new Set(D.BOOKS.map((b) => b.genre))];
 
-  const pinForm = (id, label) => `<form class="pin" data-form="pincode" novalidate>
-    <label for="${id}">${label}</label>
-    <div class="pin-row"><input id="${id}" name="pincode" inputmode="numeric" autocomplete="postal-code" maxlength="6" placeholder="6-digit pincode" value="${esc(state.pincode)}">
-    <button type="submit" class="btn btn-line">Check</button></div>
-    <p class="field-error" role="alert" hidden></p></form>`;
-
   const readButton = (book, className) => (root.IFReader.has(book.id)
     ? `<button type="button" class="${className}" data-action="read" data-book="${book.id}">Read ${root.IFReader.FREE_PAGES} pages free</button>` : '');
 
-  const SLIDES = [
-    { id: 'salt-road', line: 'Three generations of a salt-pan family, and the daughter who leaves to count what the others carried.' },
-    { id: 'night-ferry', line: 'A year on the Brahmaputra with a river that moves the map every monsoon.' },
-    { id: 'attar', line: 'A widow and her apprentice try to bottle the smell of first rain before the lease runs out.' },
-  ];
+  const hash = (text) => [...text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const isLight = (hex) => {
+    const n = parseInt(hex.slice(1), 16);
+    return ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 > 150;
+  };
+  const MOODS = { Fiction: 'Reflective', Travel: 'Wandering', Poetry: 'Quiet', Children: 'Playful', Memoir: 'Warm', 'Non-fiction': 'Curious', History: 'Absorbing' };
+  const FEATURED = 'salt-road';
+  const NIGHT_FROM = 8;
 
-  function hero() {
-    return `<section class="hero" aria-roledescription="carousel" aria-label="Featured books">
-      <div class="slides">${SLIDES.map((slide, i) => {
-    const b = D.bookById(slide.id);
-    return `<article class="slide" style="--stage:${root.IFCovers.style(b.id).stage}" aria-label="${i + 1} of ${SLIDES.length}" ${i ? 'inert' : ''}>
-          <a class="slide-art" href="#/book/${b.id}" aria-label="${esc(b.title)}">${volume(b)}</a>
-          <div class="slide-copy"><h2>${esc(b.title)}</h2><p>${slide.line}</p><p class="slide-by"><a href="#/author/${D.authorByName(b.author).id}">${esc(b.author)}</a></p>
-            <div class="slide-actions"><a class="btn btn-cream" href="#/book/${b.id}">View book</a>${readButton(b, 'btn btn-light')}</div></div>
-        </article>`;
-  }).join('')}</div>
-      <div class="hero-nav">
-        ${SLIDES.map((s, i) => `<button type="button" class="dot" data-action="slide" data-index="${i}" aria-label="Show ${esc(D.bookById(s.id).title)}" aria-current="${i === 0}"></button>`).join('')}
-        <button type="button" class="hero-pause" data-action="slide-pause" aria-pressed="false">Pause</button>
-      </div></section>`;
+  /* One book on the shelf: its spine, and its cover for when it is pulled forward. */
+  function shelfBook(b, i) {
+    const s = root.IFCovers.style(b.id);
+    return `<li class="shelf-item" data-book="${b.id}" style="--i:${i};--h:${90 + (hash(b.id) % 9)}%;--w:${34 + Math.round(b.pages / 9)}px;--spine:${s.spine};--on-spine:${isLight(s.spine) ? '#2b1d10' : '#e6c67f'};--book:${s.stage}">
+      <button type="button" class="spine" data-action="shelf-pick" data-book="${b.id}" aria-pressed="false" aria-label="${esc(b.title)}, ${esc(b.author)}">
+        <span class="spine-title">${esc(b.title)}</span><span class="spine-author">${esc(b.author)}</span></button>
+      <a class="shelf-cover" href="#/book/${b.id}" tabindex="-1" aria-hidden="true">${cover(b)}</a></li>`;
   }
 
-  /* One slide at a time; moves on by itself unless paused, hovered, focused or motion is reduced. */
+  const nowLine = (b) => `<span class="now-rule"></span><span class="now-text"><strong>${esc(b.title)}</strong><span aria-hidden="true">·</span><span class="now-by">${U.face(b.author)}${esc(b.author)}</span></span><span class="now-rule"></span>`;
+
+  /* The opened book: a title page and an illustrated page, with the facts beside it. */
+  function openBook(b) {
+    const author = D.authorByName(b.author);
+    const hours = Math.max(1, Math.round(b.pages / 45));
+    const stats = [['Pages', b.pages], ['Reading time', `${hours} ${hours === 1 ? 'hr' : 'hrs'}`], ['Mood', MOODS[b.genre] || b.genre]];
+    return `<div class="spread" aria-hidden="true">
+        <div class="leaf-left"><div class="frame"><small>From the library of</small><strong>${esc(b.title)}</strong><span>${esc(b.author)}</span></div></div>
+        <div class="leaf-right"><span class="vignette">${root.IFCovers.photo(b.id) ? `<img src="${root.IFCovers.photo(b.id)}" alt="">` : root.IFCovers.art(b.id)}</span><p>“${esc(b.blurb.split('. ')[0].replace(/\.$/, ''))}.”</p><small>${esc(b.genre)} · ${b.year}</small></div>
+      </div>
+      <div class="panel">
+        <h2>${esc(b.title)}</h2>
+        <p class="panel-by">${U.face(b.author)}<span>by <a href="#/author/${author.id}">${esc(b.author)}</a></span></p>
+        <p class="panel-blurb">${esc(b.blurb)}</p>
+        <dl class="stats">${stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+        <div class="panel-actions"><a class="btn btn-cream" href="#/book/${b.id}">Get this book ${icon('arrow')}</a>${readButton(b, 'btn btn-glass')}</div>
+        <p class="panel-from">From ${money(Math.min(...Object.values(b.prices)))} · ${Object.keys(b.prices).map((f) => D.FORMATS[f].label).join(', ')}</p>
+      </div>`;
+  }
+
+  /* The hero: a sunlit reading room with every book on one shelf. Pull one forward, then open it. */
+  function hero() {
+    return `<section class="shelf-hero" data-view="shelf" aria-label="Our books on the shelf">
+      <div class="scene"><img class="scene-art" src="assets/room.webp" alt="" decoding="sync" fetchpriority="high"><img class="scene-art scene-art-night" src="assets/room-night.webp" alt="" decoding="async"></div>
+      <button type="button" class="scene-back" data-action="shelf-back" aria-label="Back to the shelf" tabindex="-1">${icon('arrow')}</button>
+      <div class="shelf-view">
+        <div class="wrap shelf-head"><h1>Books worth keeping.</h1><p>New writing from India in hardcover, paperback and e-book.</p>
+          <p class="now" aria-live="polite" data-shelf-now></p></div>
+        <div class="shelf-scroll"><ul class="shelf">${[...D.BOOKS.slice(12, 16), ...D.BOOKS.slice(0, 12)].map(shelfBook).join('')}</ul></div>
+      </div>
+      <div class="detail-view" data-detail inert></div></section>`;
+  }
+
   function mountHero(el) {
-    const box = el.querySelector('.hero');
-    const slides = [...box.querySelectorAll('.slide')];
-    const dots = [...box.querySelectorAll('.dot')];
-    const track = box.querySelector('.slides');
-    const pause = box.querySelector('.hero-pause');
-    let at = 0;
-    let held = false;
-    const show = (index) => {
-      at = (index + slides.length) % slides.length;
-      track.style.transform = `translateX(${-at * 100}%)`;
-      slides.forEach((s, i) => { s.inert = i !== at; });
-      dots.forEach((d, i) => d.setAttribute('aria-current', String(i === at)));
+    const box = el.querySelector('.shelf-hero');
+    const items = [...box.querySelectorAll('.shelf-item')];
+    const now = box.querySelector('[data-shelf-now]');
+    const detail = box.querySelector('[data-detail]');
+    const shelfView = box.querySelector('.shelf-view');
+    const scroller = box.querySelector('.shelf-scroll');
+    const back = box.querySelector('.scene-back');
+    let timer = 0;
+    let current = FEATURED;
+
+    const itemFor = (id) => items.find((item) => item.dataset.book === id);
+    const centre = (item, behavior) => {
+      scroller.scrollTo({ left: item.offsetLeft + item.offsetWidth / 2 - scroller.clientWidth / 2, behavior });
     };
-    box.showSlide = show;
-    if (root.matchMedia('(prefers-reduced-motion: reduce)').matches) pause.hidden = true;
-    const timer = setInterval(() => {
-      const paused = pause.hidden || held || pause.getAttribute('aria-pressed') === 'true' || document.querySelector('dialog[open]');
-      if (!paused) show(at + 1);
-    }, 6000);
-    box.addEventListener('mouseenter', () => { held = true; });
-    box.addEventListener('mouseleave', () => { held = false; });
-    box.addEventListener('focusin', (e) => { held = e.target.matches(':focus-visible'); });
-    box.addEventListener('focusout', () => { held = false; });
-    let startX = 0;
-    box.addEventListener('touchstart', (e) => { startX = e.touches[0].clientX; }, { passive: true });
-    box.addEventListener('touchend', (e) => {
-      const moved = e.changedTouches[0].clientX - startX;
-      if (Math.abs(moved) > 50) show(at + (moved < 0 ? 1 : -1));
+
+    const pick = (id, behavior = 'smooth', recentre = true) => {
+      if (id === current && box.dataset.pulled === 'yes') {
+        openDetail(id);
+        return;
+      }
+      current = id;
+      box.dataset.pulled = 'yes';
+      box.dataset.mode = items.indexOf(itemFor(id)) >= NIGHT_FROM ? 'night' : 'day';
+      items.forEach((item) => {
+        const on = item.dataset.book === id;
+        item.classList.toggle('is-out', on);
+        item.querySelector('.spine').setAttribute('aria-pressed', String(on));
+      });
+      const b = D.bookById(id);
+      now.innerHTML = nowLine(b);
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (recentre) centre(itemFor(id), behavior);
+      }, behavior === 'auto' ? 0 : 640);
+    };
+
+    function openDetail(id) {
+      detail.innerHTML = openBook(D.bookById(id));
+      box.dataset.view = 'detail';
+      shelfView.inert = true;
+      detail.inert = false;
+      back.tabIndex = 0;
+      back.focus({ preventScroll: true });
+    }
+
+    function closeDetail() {
+      box.dataset.view = 'shelf';
+      shelfView.inert = false;
+      detail.inert = true;
+      back.tabIndex = -1;
+      itemFor(current).querySelector('.spine').focus({ preventScroll: true });
+    }
+
+    box.pick = pick;
+    box.back = closeDetail;
+    let hoverTimer = 0;
+    box.addEventListener('pointerover', (event) => {
+      const item = event.target.closest('.shelf-item');
+      if (event.pointerType !== 'mouse' || !item || item.dataset.book === current) return;
+      clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(() => {
+        if (item.matches(':hover')) pick(item.dataset.book, 'smooth', false);
+      }, 120);
     });
-    return () => clearInterval(timer);
+    box.addEventListener('click', (event) => {
+      const link = event.target.closest('.shelf-cover');
+      if (!link) return;
+      event.preventDefault();
+      openDetail(link.closest('.shelf-item').dataset.book);
+    });
+    box.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && box.dataset.view === 'detail') {
+        closeDetail();
+        return;
+      }
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      const spines = [...box.querySelectorAll('.spine')];
+      const at = spines.indexOf(document.activeElement);
+      if (at < 0) return;
+      event.preventDefault();
+      spines[(at + (event.key === 'ArrowRight' ? 1 : -1) + spines.length) % spines.length].focus();
+    });
+
+    const first = itemFor(FEATURED);
+    first.classList.add('is-out');
+    first.querySelector('.spine').setAttribute('aria-pressed', 'true');
+    box.dataset.pulled = 'yes';
+    box.dataset.mode = items.indexOf(first) >= NIGHT_FROM ? 'night' : 'day';
+    now.innerHTML = nowLine(D.bookById(FEATURED));
+    requestAnimationFrame(() => {
+      centre(first, 'auto');
+    });
+    return () => clearTimeout(timer);
   }
 
   /* Every "view all" is the same quiet outline button, centred under its row. */
@@ -83,10 +169,11 @@
   const authorPanel = (a) => {
     const book = D.booksBy(a)[0];
     return `<li><a class="voice" href="#/author/${a.id}" style="--stage:${root.IFCovers.style(book.id).stage}">
-          <span class="voice-quote">“${esc(a.quote)}”</span>
-          <span class="voice-name">${esc(a.name)}</span>
-          <span class="voice-writes">${esc(a.writes)}</span>
-          <span class="voice-book" aria-hidden="true">${cover(book)}</span></a></li>`;
+          <span class="voice-photo" aria-hidden="true">${face(a)}</span>
+          <span class="voice-body">
+            <span class="voice-writes">${esc(a.writes)}</span>
+            <span class="voice-name">${esc(a.name)}</span>
+            <span class="voice-quote">“${esc(a.quote)}”</span></span></a></li>`;
   };
 
   const authorPanels = () => `<section class="wrap block">
@@ -116,14 +203,46 @@
     <section class="wrap block discover">
       <h2 class="block-title">Discover more</h2>
       <div class="tiles">
-        <button type="button" class="tile" data-action="read" data-book="salt-road">
-          <span class="tile-art tile-pages" aria-hidden="true"><span></span><span></span></span>
+        <button type="button" class="tile" data-action="read-list">
+          <span class="tile-art tile-pages" aria-hidden="true"><svg viewBox="0 0 240 160" fill="none">
+            <defs>
+              <linearGradient id="pg-l" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#e9dec6"/><stop offset="75%" stop-color="#f7f0df"/><stop offset="100%" stop-color="#dfd2b8"/></linearGradient>
+              <linearGradient id="pg-r" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#dfd2b8"/><stop offset="25%" stop-color="#f7f0df"/><stop offset="100%" stop-color="#e5d9bf"/></linearGradient>
+            </defs>
+            <g transform="rotate(-5 120 84)">
+              <path d="M36 32 L120 44 L204 32 L212 128 Q166 118 120 132 Q74 118 28 128 Z" fill="#6b442a"/>
+              <path d="M40 28 Q80 18 120 34 L120 126 Q80 112 36 122 Z" fill="url(#pg-l)"/>
+              <path d="M200 28 Q160 18 120 34 L120 126 Q160 112 204 122 Z" fill="url(#pg-r)"/>
+              <line x1="120" y1="34" x2="120" y2="126" stroke="#c8baa0" stroke-width="1.2"/>
+              <g stroke="#b2a68e" stroke-width="1.4" stroke-linecap="round">
+                <path d="M51 42 Q80 34 109 44"/><path d="M51 50 Q80 42 109 52"/><path d="M50 58 Q80 50 109 60"/>
+                <path d="M50 66 Q80 58 109 68"/><path d="M49 74 Q80 66 109 76"/><path d="M49 82 Q80 74 109 84"/>
+                <path d="M48 90 Q80 82 109 92"/><path d="M48 98 Q80 90 109 100"/><path d="M47 106 Q78 99 104 108"/>
+                <path d="M131 44 Q160 34 189 42"/><path d="M131 52 Q160 42 189 50"/><path d="M131 60 Q160 50 190 58"/>
+                <path d="M131 68 Q160 58 190 66"/><path d="M131 76 Q160 66 191 74"/><path d="M131 84 Q160 74 191 82"/>
+                <path d="M131 92 Q160 82 192 90"/><path d="M131 100 Q160 90 192 98"/><path d="M131 108 Q158 100 184 106"/>
+              </g>
+              <path d="M158 24 L174 23 L174 68 L166 61 L158 68 Z" fill="#8c4433"/>
+            </g>
+          </svg></span>
           <strong>Read before you buy</strong><span>The first ${root.IFReader.FREE_PAGES} pages are free.</span></button>
-        <a class="tile" href="#/warehouses">
-          <span class="tile-art tile-ship" aria-hidden="true">${icon('truck')}</span>
-          <strong>Packed close to you</strong><span>See which warehouse serves your pincode.</span></a>
         <a class="tile" href="#/books" data-action="pick-format" data-format="ebook">
-          <span class="tile-art tile-ebook" aria-hidden="true">${icon('download')}</span>
+          <span class="tile-art tile-ebook" aria-hidden="true"><svg viewBox="0 0 240 170" fill="none">
+            <g transform="rotate(9 120 85)">
+              <rect x="66" y="14" width="108" height="142" rx="12" fill="#2c3530"/>
+              <rect x="75" y="25" width="90" height="114" rx="3" fill="#efe8d8"/>
+              <text x="120" y="42" text-anchor="middle" fill="#6f6759" font-family="Georgia, serif" font-size="9.5" letter-spacing="1">CHAPTER I</text>
+              <g stroke="#9b9282" stroke-width="1.4" stroke-linecap="round">
+                <line x1="85" y1="53" x2="155" y2="53"/><line x1="85" y1="60" x2="155" y2="60"/>
+                <line x1="85" y1="67" x2="155" y2="67"/><line x1="85" y1="74" x2="128" y2="74"/>
+                <line x1="85" y1="84" x2="155" y2="84"/><line x1="85" y1="91" x2="155" y2="91"/>
+                <line x1="85" y1="98" x2="155" y2="98"/><line x1="85" y1="105" x2="132" y2="105"/>
+                <line x1="85" y1="115" x2="155" y2="115"/><line x1="85" y1="122" x2="155" y2="122"/>
+                <line x1="85" y1="129" x2="124" y2="129"/>
+              </g>
+              <rect x="112" y="146" width="16" height="3" rx="1.5" fill="#828882"/>
+            </g>
+          </svg></span>
           <strong>E-books</strong><span>EPUB and PDF, ready when you pay.</span></a>
       </div>
     </section>`;
@@ -131,11 +250,12 @@
   }
 
   function filteredBooks() {
-    const { genre, format, sort, query } = state.filters;
+    const { genre, format, sort, query, free } = state.filters;
     const q = query.trim().toLowerCase();
     const price = (b) => (format === 'all' ? Math.min(...Object.values(b.prices)) : b.prices[format]);
     const list = D.BOOKS.filter((b) => (genre === 'All' || b.genre === genre)
       && (format === 'all' || b.prices[format])
+      && (!free || root.IFReader.has(b.id))
       && (!q || `${b.title} ${b.author}`.toLowerCase().includes(q)));
     const sorters = { new: (a, b) => b.year - a.year, low: (a, b) => price(a) - price(b), high: (a, b) => price(b) - price(a) };
     return list.sort(sorters[sort]);
@@ -180,18 +300,11 @@
         <button type="button" class="link" data-action="clear-filters">Clear search</button></p>` : ''}
       <div class="filterbar">
         <div class="subjects" aria-label="Subject">${GENRES.map(subjectTab).join('')}</div>
-        <div class="selects">${dropdown('format', 'Format', formats)}${dropdown('sort', 'Sort by', orders)}</div>
+        <div class="selects">${dropdown('format', 'Format', formats)}${dropdown('sort', 'Sort by', orders)}
+          <button type="button" class="chip chip-free" data-action="toggle-free" aria-pressed="${state.filters.free}">Free to read</button></div>
       </div>
       <div id="results">${resultsHtml()}</div></div>`;
     return { title: 'Books', tab: 'books', html };
-  }
-
-  function stockNote(book, format) {
-    if (format === 'ebook') return 'Download as soon as you pay.';
-    if (!state.pincode) return D.totalStock(book, format) ? `In stock. Free delivery over ${money(D.FREE_SHIPPING_FROM)}.` : 'Out of stock in this format.';
-    const r = D.route(book, format, state.pincode);
-    if (!r.warehouse) return 'Out of stock in this format.';
-    return `Ships from our <strong>${r.warehouse.city}</strong> warehouse. Arrives by <strong>${dayText(r.days)}</strong>.`;
   }
 
   function book(id, format) {
@@ -201,28 +314,92 @@
     const soldOut = chosen !== 'ebook' && D.totalStock(b, chosen) === 0;
     const related = D.BOOKS.filter((o) => o.id !== b.id && (o.genre === b.genre || o.author === b.author)).slice(0, 4);
     const details = [['Author', b.author], ['Subject', b.genre], ['Pages', b.pages], ['Published', b.year], ['Language', 'English'], ['Publisher', 'Inked Feather']];
+    const style = root.IFCovers.style(b.id);
+    const sample = root.IFSamples?.[b.id];
+    const excerpt = sample?.paragraphs?.[0] || b.blurb;
+    const slides = [
+      `<div class="stage-slide" data-slide-kind="volume"><span class="stage-book">${volume(b)}</span></div>`,
+      `<div class="stage-slide" data-slide-kind="flat"><span class="stage-book stage-flat">${cover(b)}</span></div>`,
+      `<div class="stage-slide" data-slide-kind="spread"><div class="stage-spread">
+        <div class="stage-leaf">
+          <small>${esc(b.genre)}</small>
+          <strong>${esc(b.title)}</strong>
+          <span>${esc(b.author)}</span>
+        </div>
+        <div class="stage-leaf stage-leaf-r">
+          <small>${sample ? esc(sample.chapter || 'Chapter One') : 'About'}</small>
+          <p>${esc(excerpt)}</p>
+        </div>
+      </div></div>`,
+      ...(b.prices.ebook ? [`<div class="stage-slide" data-slide-kind="ebook"><span class="stage-book is-ebook">${cover(b)}</span></div>`] : []),
+    ];
+    const startSlide = chosen === 'ebook' && b.prices.ebook ? slides.length - 1 : 0;
     const html = `<div class="wrap page product">
       <nav class="crumbs" aria-label="Breadcrumb"><a href="#/books">Books</a><span aria-hidden="true">/</span><span>${esc(b.genre)}</span></nav>
-      <div class="stage" style="--stage:${root.IFCovers.style(b.id).stage}"><span class="stage-book is-${chosen}">${chosen === 'ebook' ? cover(b) : volume(b)}</span></div>
+      <div class="stage" style="--stage:${style.stage}">
+        <button type="button" class="stage-arrow stage-prev" data-stage-step="-1" aria-label="Previous view">${icon('arrow')}</button>
+        <div class="stage-track" role="region" aria-label="Book views">${slides.join('')}</div>
+        <button type="button" class="stage-arrow stage-next" data-stage-step="1" aria-label="Next view">${icon('arrow')}</button>
+        <div class="stage-dots" role="tablist" aria-label="Choose view">${slides.map((_, i) => `<button type="button" role="tab" aria-selected="${i === startSlide}" aria-label="View ${i + 1} of ${slides.length}" data-slide="${i}"></button>`).join('')}</div>
+      </div>
       <div class="buy">
+        <div class="product-actions" aria-label="Quick actions">
+          <button type="button" class="action-pill" data-action="toggle-fav" data-book="${b.id}" aria-pressed="${state.favourites.includes(b.id)}">${icon('heart')}<span>${state.favourites.includes(b.id) ? 'Saved' : 'Save'}</span></button>
+          <button type="button" class="action-pill" data-action="share-book" data-book="${b.id}">${icon('share')}<span>Share</span></button>
+        </div>
         <h1>${esc(b.title)}</h1>
-        <p class="by"><a href="#/author/${D.authorByName(b.author).id}">${esc(b.author)}</a></p>
+        <p class="by">${U.face(b.author)}<a href="#/author/${D.authorByName(b.author).id}">${esc(b.author)}</a></p>
         <fieldset class="formats"><legend>Format</legend>${Object.keys(b.prices).map((f) => `
           <label class="format"><input type="radio" name="format" value="${f}" data-action="format" data-book="${b.id}" ${f === chosen ? 'checked' : ''}>
           <span><span class="format-name">${D.FORMATS[f].label}</span><span class="format-price">${money(b.prices[f])}</span></span></label>`).join('')}
         </fieldset>
         <p class="format-note">${D.FORMATS[chosen].note}</p>
-        <button type="button" class="btn btn-solid btn-block buy-main" data-action="add" data-book="${b.id}" data-format="${chosen}" ${soldOut ? 'disabled' : ''}>
-          ${soldOut ? 'Out of stock' : `Add to cart, ${money(b.prices[chosen])}`}</button>
-        ${readButton(b, 'btn btn-line btn-block look')}
-        <div class="delivery">${chosen === 'ebook' ? '' : pinForm('pin-book', 'Check delivery')}<p>${stockNote(b, chosen)}</p></div>
+        <div class="product-purchase-actions">
+          <button type="button" class="btn btn-solid btn-block buy-main" data-action="add" data-book="${b.id}" data-format="${chosen}" ${soldOut ? 'disabled' : ''}>
+            ${soldOut ? 'Out of stock' : `Add to cart, ${money(b.prices[chosen])}`}</button>
+          ${readButton(b, 'btn btn-line btn-block look')}
+        </div>
         <h2>About the book</h2><p>${esc(b.blurb)}</p>
         <h2>Details</h2><dl class="details">${details.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
       </div></div>
       ${related.length ? shelf('Read next', related) : ''}`;
-    const buyBar = soldOut ? '' : `<div class="buybar-info"><span class="buybar-format">${D.FORMATS[chosen].label}</span><span class="buybar-price">${money(b.prices[chosen])}</span></div>
-      <button type="button" class="btn btn-solid" data-action="add" data-book="${b.id}" data-format="${chosen}">Add to cart</button>`;
-    return { title: b.title, tab: 'books', html, buyBar };
+    const buyBar = soldOut ? '' : `
+      <button type="button" class="btn btn-line" data-action="add" data-book="${b.id}" data-format="${chosen}">Add to cart</button>
+      <button type="button" class="btn btn-solid" data-action="buy-now" data-book="${b.id}" data-format="${chosen}">Buy now</button>`;
+    const mount = (rootEl) => {
+      const track = rootEl.querySelector('.stage-track');
+      const dots = [...rootEl.querySelectorAll('.stage-dots button')];
+      if (!track || !dots.length) return undefined;
+      if (startSlide > 0) track.scrollLeft = startSlide * track.clientWidth;
+      const prevBtn = rootEl.querySelector('.stage-prev');
+      const nextBtn = rootEl.querySelector('.stage-next');
+      const sync = () => {
+        const w = track.clientWidth || 1;
+        const idx = Math.max(0, Math.min(dots.length - 1, Math.round(track.scrollLeft / w)));
+        dots.forEach((d, i) => d.setAttribute('aria-selected', String(i === idx)));
+        if (prevBtn) prevBtn.disabled = idx === 0;
+        if (nextBtn) nextBtn.disabled = idx === dots.length - 1;
+      };
+      const onDot = (e) => {
+        const btn = e.target.closest('[data-slide]');
+        if (!btn) return;
+        track.scrollTo({ left: Number(btn.dataset.slide) * track.clientWidth, behavior: 'smooth' });
+      };
+      const onStep = (e) => {
+        const btn = e.target.closest('[data-stage-step]');
+        if (!btn) return;
+        const w = track.clientWidth || 1;
+        const cur = Math.round(track.scrollLeft / w);
+        const next = Math.max(0, Math.min(dots.length - 1, cur + Number(btn.dataset.stageStep)));
+        track.scrollTo({ left: next * w, behavior: 'smooth' });
+      };
+      sync();
+      track.addEventListener('scroll', sync, { passive: true });
+      rootEl.querySelector('.stage-dots')?.addEventListener('click', onDot);
+      rootEl.querySelector('.stage')?.addEventListener('click', onStep);
+      return () => { track.removeEventListener('scroll', sync); };
+    };
+    return { title: b.title, tab: 'books', html, buyBar, mount };
   }
 
   const lineMeta = (line) => {
@@ -241,6 +418,29 @@
       ${off ? `<div><dt>${D.OFFER.code}</dt><dd>−${money(off)}</dd></div>` : ''}
       <div><dt>Delivery</dt><dd>${ship ? money(ship) : 'Free'}</dd></div>
       <div class="totals-due"><dt>Total</dt><dd>${money(sub + ship - off)}</dd></div></dl>`;
+  }
+
+  /* Every book with free pages, each opening the reader. */
+  function freeList() {
+    const free = D.BOOKS.filter((b) => root.IFReader.has(b.id));
+    return `<p class="free-note">The first ${root.IFReader.FREE_PAGES} pages of these books are free to read, no account needed.</p>
+      <ul class="free-list">${free.map((b) => `<li class="free-row">
+        <span class="suggest-cover">${cover(b)}</span>
+        <span class="suggest-text"><strong>${esc(b.title)}</strong><span class="suggest-by">${U.face(b.author)}${esc(b.author)} · ${esc(b.genre)}</span></span>
+        <button type="button" class="btn btn-line btn-small" data-action="read" data-book="${b.id}">Read</button></li>`).join('')}</ul>`;
+  }
+
+  function favouritesLines() {
+    const saved = state.favourites.map((id) => D.bookById(id)).filter(Boolean);
+    if (!saved.length) {
+      return `<div class="empty"><p>No favourite books yet.</p><a class="btn btn-solid" href="#/books" data-action="close-sheet">Browse the books</a></div>`;
+    }
+    return `<ul class="free-list fav-list">${saved.map((b, i) => `<li class="free-row fav-row">
+      <span class="fav-num">${i + 1}</span>
+      <a class="suggest-cover" href="#/book/${b.id}" data-action="close-sheet">${cover(b)}</a>
+      <a class="suggest-text fav-link" href="#/book/${b.id}" data-action="close-sheet"><strong>${esc(b.title)}</strong><span class="suggest-by">${U.face(b.author)}${esc(b.author)} · ${money(Math.min(...Object.values(b.prices)))}</span></a>
+      <button type="button" class="icon-btn fav-remove" data-action="toggle-fav" data-book="${b.id}" aria-label="Remove ${esc(b.title)} from favourites">${icon('close')}</button>
+    </li>`).join('')}</ul>`;
   }
 
   function cartLines() {
@@ -264,8 +464,19 @@
     <input id="f-${name}" name="${name}" ${attrs} aria-describedby="e-${name}"><p class="field-error" id="e-${name}" hidden></p></div>`;
 
   function summaryHtml() {
-    return `<ul class="mini">${state.cart.map((l) => `<li><span>${esc(D.bookById(l.bookId).title)} <em>${D.FORMATS[l.format].label} × ${l.qty}</em></span>
-      <span class="line-ship">${lineMeta(l)}</span></li>`).join('')}</ul>${totals(state.cart)}`;
+    return `<ul class="mini">${state.cart.map((l, i) => {
+      const b = D.bookById(l.bookId);
+      return `<li>
+        <span class="mini-cover">${cover(b)}</span>
+        <span class="mini-info"><strong>${esc(b.title)}</strong><em>${D.FORMATS[l.format].label} · ₹${b.prices[l.format]}</em></span>
+        <span class="mini-controls"><span>${money(b.prices[l.format] * l.qty)}</span>${l.format === 'ebook' ? '' : `<span class="mini-stepper">
+          <button type="button" data-action="qty" data-index="${i}" data-delta="-1" aria-label="One fewer copy" ${l.qty === 1 ? 'disabled' : ''}>−</button>
+          <output>${l.qty}</output>
+          <button type="button" data-action="qty" data-index="${i}" data-delta="1" aria-label="One more copy" ${l.qty === 10 ? 'disabled' : ''}>+</button></span>`}</span>
+      </li>`;
+    }).join('')}</ul>
+      <div class="coupon-row"><input id="coupon-code" name="coupon" autocomplete="off" placeholder="Discount code" value="${esc(state.coupon)}"><button type="button" class="btn btn-solid btn-small" data-action="apply-coupon">Apply</button></div>
+      ${totals(state.cart)}`;
   }
 
   function checkout() {
@@ -273,18 +484,59 @@
       return { title: 'Checkout', tab: 'orders', html: `<div class="wrap page narrow"><h1>Checkout</h1>${cartLines()}</div>` };
     }
     const physical = state.cart.some((l) => l.format !== 'ebook');
-    const html = `<div class="wrap page checkout"><h1>Checkout</h1>
+    const html = `<div class="wrap page checkout">
+      <nav class="checkout-nav" aria-label="Checkout navigation">
+        <button type="button" class="checkout-back" data-action="go-back">${icon('arrow')}<span>Back</span></button>
+        <span class="checkout-divider" aria-hidden="true"></span>
+        <span class="checkout-crumb"><strong>Checkout</strong></span>
+        <a class="checkout-brand" href="#/" aria-label="Inked Feather Publication home">
+          <img src="assets/wordmark.webp?v=2" alt="Inked Feather Publication" width="760" height="196">
+        </a>
+      </nav>
       <form data-form="checkout" novalidate>
-        <h2>Contact</h2>${field('name', 'Full name', 'autocomplete="name"')}${field('email', 'Email', 'type="email" autocomplete="email"')}
-        ${physical ? `<h2>Delivery address</h2>${field('address', 'House, street, area', 'autocomplete="street-address"')}
-          ${field('city', 'City', 'autocomplete="address-level2"')}
-          ${field('pincode', 'Pincode', `inputmode="numeric" maxlength="6" autocomplete="postal-code" data-action="checkout-pin" value="${esc(state.pincode)}"`)}` : ''}
-        <fieldset class="pay"><legend>Payment</legend>${['UPI', 'Card', ...(physical ? ['Cash on delivery'] : [])].map((m, i) => `
-          <label><input type="radio" name="payment" value="${m}" ${i ? '' : 'checked'}><span>${m}</span></label>`).join('')}</fieldset>
-        <p class="hint">This is a mockup. No payment is taken and nothing is sent.</p>
-        <button type="submit" class="btn btn-solid btn-block">Place order</button>
+        <section class="checkout-section">
+          <p class="checkout-eyebrow">Introduction</p>
+          <p class="checkout-lede">Please enter your details to complete your purchase.</p>
+          <div class="checkout-fields">
+            ${field('email', 'Email', 'type="email" autocomplete="email" placeholder="Enter your email here"')}
+            ${field('phone', 'Phone number', 'type="tel" autocomplete="tel" placeholder="+91 98765 43210"')}
+            ${physical ? `
+              <fieldset class="pay">
+                <legend>Billing details</legend>
+                <p>Choose your preferred payment option.</p>
+                ${['UPI', 'Card', ...(physical ? ['Cash on delivery'] : [])].map((m, i) => `
+                  <label><input type="radio" name="payment" value="${m}" ${i === 1 ? 'checked' : ''}>
+                    <span class="pay-mark">${m === 'UPI' ? '<img src="assets/pay/upi.svg" alt="UPI">' : m === 'Card' ? '<img src="assets/pay/visa.svg" alt="Visa">' : '<span class="cod-mark" aria-label="Cash on delivery">₹</span>'}</span><span>${m}</span></label>`).join('')}
+              </fieldset>
+              <div class="payment-fields">
+                ${field('card', 'Card number', 'inputmode="numeric" maxlength="19" placeholder="1234 5678 9012 3456"')}
+                <div class="field-row">
+                  ${field('expiry', 'Expiration', 'placeholder="MM/YY" maxlength="5"')}
+                  ${field('cvv', 'Security code', 'inputmode="numeric" maxlength="4" placeholder="CVV"')}
+                </div>
+              </div>
+              ${field('country', 'Country or region', 'autocomplete="country-name" placeholder="India"')}
+              ${field('address', 'Address line 1', 'autocomplete="address-line1" placeholder="House number and street"')}
+              ${field('address2', 'Address line 2', 'autocomplete="address-line2" placeholder="Apartment, suite, etc. (optional)"')}
+              ${field('name', 'Full name', 'autocomplete="name" placeholder="Full name"')}
+              <div class="field-row">
+                ${field('city', 'City', 'autocomplete="address-level2" placeholder="City"')}
+                ${field('pincode', 'Pincode', `inputmode="numeric" maxlength="6" autocomplete="postal-code" data-action="checkout-pin" value="${esc(state.pincode)}" placeholder="Pincode"`)}
+              </div>` : `
+              <fieldset class="pay">
+                <legend>Payment</legend>
+                ${['UPI', 'Card'].map((m, i) => `
+                  <label><input type="radio" name="payment" value="${m}" ${i === 1 ? 'checked' : ''}>
+                    <span class="pay-mark">${m === 'UPI' ? '<img src="assets/pay/upi.svg" alt="UPI">' : '<img src="assets/pay/visa.svg" alt="Visa">'}</span><span>${m}</span></label>`).join('')}
+              </fieldset>
+              ${field('name', 'Full name', 'autocomplete="name" placeholder="Full name"')}`}
+          </div>
+          <p class="hint">This is a mockup. No payment is taken and nothing is sent.</p>
+          <button type="submit" class="btn btn-solid btn-block checkout-submit">Place order</button>
+        </section>
       </form>
-      <aside class="summary"><h2>Your order</h2><div id="summary">${summaryHtml()}</div></aside></div>`;
+      <aside class="summary"><h2>Summary</h2><p>Review your items before proceeding to checkout.</p><div id="summary">${summaryHtml()}</div></aside>
+    </div>`;
     return { title: 'Checkout', tab: 'orders', html };
   }
 
@@ -314,20 +566,7 @@
     return { title: `Order ${order.id}`, tab: 'orders', html };
   }
 
-  function warehouses() {
-    const yours = state.pincode ? D.homeWarehouse(state.pincode) : null;
-    const html = `<div class="wrap page"><h1>Where your books ship from</h1>
-      <p class="lede">Each print order is packed at the closest warehouse that has your book. If it has run out, the next one sends it.</p>
-      ${pinForm('pin-wh', 'Find your warehouse')}
-      <ul class="depot-cards">${D.WAREHOUSES.map((w, i) => `<li class="${w === yours ? 'is-yours' : ''}">
-        <h2>${w.city}</h2>${w === yours ? '<p class="tag">Serves your pincode</p>' : ''}
-        <dl class="details"><div><dt>Area</dt><dd>${w.area}</dd></div><div><dt>Serves</dt><dd>${w.serves}</dd></div>
-        <div><dt>Same-day dispatch</dt><dd>Orders before ${w.cutoff}</dd></div>
-        <div><dt>Titles in stock</dt><dd>${D.BOOKS.filter((b) => Object.values(b.stock).some((s) => s[i] > 0)).length} of ${D.BOOKS.length}</dd></div></dl></li>`).join('')}</ul></div>`;
-    return { title: 'Warehouses', tab: 'warehouses', html };
-  }
-
-  const initials = (name) => name.split(' ').map((part) => part[0]).join('');
+  const face = (a) => `<img src="assets/authors/${a.id}.webp" alt="" width="480" height="480" decoding="async">`;
 
   /* A public author page: who they are, their books, and the other authors. */
   function author(id) {
@@ -338,7 +577,7 @@
     const html = `
     <section class="writer" style="--stage:${root.IFCovers.style(lead.id).stage}">
       <div class="wrap writer-grid">
-        <div class="portrait" role="img" aria-label="Portrait of ${esc(a.name)} to come"><span aria-hidden="true">${initials(a.name)}</span></div>
+        <div class="portrait" role="img" aria-label="Portrait of ${esc(a.name)}">${face(a)}</div>
         <div class="writer-copy">
           <h1>${esc(a.name)}</h1>
           <p class="writer-meta">${esc(a.writes)} · ${esc(a.from)}</p>
@@ -352,7 +591,7 @@
     <section class="wrap block">
       <h2 class="block-title">More authors</h2>
       <ul class="writers">${D.AUTHORS.filter((other) => other !== a).slice(0, 3).map((other) => `<li><a href="#/author/${other.id}">
-        <span class="writer-mark" style="--stage:${root.IFCovers.style(D.booksBy(other)[0].id).stage}" aria-hidden="true">${initials(other.name)}</span>
+        <span class="writer-mark" aria-hidden="true">${face(other)}</span>
         <strong>${esc(other.name)}</strong><span>${esc(other.writes)}</span></a></li>`).join('')}</ul>
       ${viewAll('#/authors', `View all ${D.AUTHORS.length} authors`)}
     </section>`;
@@ -386,7 +625,7 @@
     const shown = ['night-ferry', 'salt-road', 'attar'].map((id) => cover(D.bookById(id))).join('');
     return `<button type="button" class="offer-close" data-action="close-offer" aria-label="Close offer"><span>${icon('close')}</span></button>
       <p class="offer-eyebrow">Opening offer · sample</p>
-      <div class="offer-frame" aria-hidden="true">${shown}</div>
+      <div class="offer-frame" aria-hidden="true"><span class="snowfall"></span>${shown}</div>
       <h2 id="offer-title">Start your shelf with Inked Feather</h2>
       <p>Use code <strong class="offer-code">${D.OFFER.code}</strong> to get ${D.OFFER.rate * 100}% off your first order.</p>
       <p><strong>+ Free delivery over ${money(D.FREE_SHIPPING_FROM)}</strong></p>
@@ -398,5 +637,5 @@
     html: `<div class="wrap page narrow"><h1>Page not found</h1><div class="empty"><a class="btn btn-solid" href="#/books">Browse the books</a></div></div>`,
   });
 
-  root.IFViews = { authors, author, home, books, book, checkout, orders, track, warehouses, info, offer, notFound, resultsHtml, countText, summaryHtml, cartLines };
+  root.IFViews = { authors, author, home, books, book, checkout, orders, track, info, offer, notFound, resultsHtml, countText, summaryHtml, cartLines, freeList, favouritesLines };
 })(window);

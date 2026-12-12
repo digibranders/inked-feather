@@ -11,21 +11,59 @@
   const buybar = $('#buybar');
   const chosenFormat = {};
   let cleanup = null;
-  let buyObserver = null;
+  let purchaseActions = null;
+  let buybarFrame = 0;
+
+  function syncBuybar() {
+    if (!purchaseActions || root.innerWidth >= 1040 || purchaseActions.querySelector('.buy-main')?.disabled) {
+      buybar.classList.remove('show');
+      buybar.inert = true;
+      return;
+    }
+    const bottom = Number.parseFloat(getComputedStyle(buybar).bottom) || 0;
+    const barTop = root.innerHeight - bottom - buybar.offsetHeight;
+    const show = purchaseActions.getBoundingClientRect().bottom <= barTop;
+    buybar.classList.toggle('show', show);
+    buybar.inert = !show;
+  }
 
   function resolve() {
     const [page = '', id = ''] = location.hash.replace(/^#\/?/, '').split('/');
+    document.body.dataset.page = page || 'home';
     const routes = {
       '': V.home, books: V.books, book: () => V.book(id, chosenFormat[id]),
-      checkout: V.checkout, orders: V.orders, order: () => V.track(id), warehouses: V.warehouses, info: () => V.info(id), author: () => V.author(id), authors: V.authors,
+      checkout: V.checkout, orders: V.orders, order: () => V.track(id), info: () => V.info(id), author: () => V.author(id), authors: V.authors,
     };
     return (routes[page] || V.notFound)();
   }
 
+  /* Quiet scroll reveal: headings, cards and the footer ease in once as they enter the screen. */
+  const calm = root.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in root);
+  let revealObserver = null;
+  function reveal(scope, selector) {
+    if (calm) return;
+    const targets = [...scope.querySelectorAll(selector)];
+    if (!targets.length) return;
+    revealObserver = revealObserver || new IntersectionObserver((entries) => {
+      const shown = entries.filter((e) => e.isIntersecting);
+      shown.forEach((entry, i) => {
+        const el = entry.target;
+        revealObserver.unobserve(el);
+        el.style.setProperty('--d', `${Math.min(i, 6) * 70}ms`);
+        el.classList.add('in');
+        setTimeout(() => el.classList.remove('rv', 'in'), 1100 + i * 70);
+      });
+    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+    targets.forEach((el) => {
+      el.classList.add('rv');
+      revealObserver.observe(el);
+    });
+  }
+  const REVEAL = '.block-title, .grid > *, .voices > li, .tiles > *, .banner, .view-all';
+
   /* keepPlace: re-render in place (a format or pincode change) without jumping to the top. */
   function render({ keepPlace = false } = {}) {
     if (cleanup) cleanup();
-    if (buyObserver) buyObserver.disconnect();
     const view = resolve();
     const scroll = root.scrollY;
     main.innerHTML = view.html;
@@ -36,17 +74,10 @@
       else a.removeAttribute('aria-current');
     });
     buybar.innerHTML = view.buyBar || '';
-    buybar.classList.remove('show');
-    const mainButton = main.querySelector('.buy-main');
-    if (view.buyBar && mainButton) {
-      /* The pinned bar appears only once the page's own button has scrolled away. */
-      buyObserver = new IntersectionObserver(([entry]) => {
-        buybar.classList.toggle('show', !entry.isIntersecting);
-        buybar.inert = entry.isIntersecting;
-      });
-      buyObserver.observe(mainButton);
-    }
+    purchaseActions = view.buyBar ? main.querySelector('.product-purchase-actions') : null;
     root.scrollTo(0, keepPlace ? scroll : 0);
+    syncBuybar();
+    if (!keepPlace) reveal(main, REVEAL);
   }
 
   function updateCount() {
@@ -57,10 +88,41 @@
     });
   }
 
-  const showCart = () => U.openSheet('Your cart', V.cartLines());
+  function updateFavCount() {
+    const count = state.favourites.length;
+    document.querySelectorAll('[data-fav-count]').forEach((el) => {
+      el.textContent = count;
+      el.hidden = count === 0;
+    });
+  }
 
-  function runSearch(query) {
-    Object.assign(state.filters, { query, genre: 'All', format: 'all' });
+  const currentBookId = () => {
+    const [page = '', id = ''] = location.hash.replace(/^#\/?/, '').split('/');
+    return page === 'book' ? id : '';
+  };
+
+  const showCart = () => U.openSheet('Your cart', V.cartLines());
+  const showFavourites = () => U.openSheet('Favourites', V.favouritesLines(currentBookId()));
+
+  function toggleFav(bookId) {
+    const idx = state.favourites.indexOf(bookId);
+    if (idx >= 0) state.favourites.splice(idx, 1);
+    else state.favourites.unshift(bookId);
+    try { localStorage.setItem('if-favourites', JSON.stringify(state.favourites)); } catch { /* ignore */ }
+    updateFavCount();
+    const saved = state.favourites.includes(bookId);
+    document.querySelectorAll(`[data-action="toggle-fav"][data-book="${bookId}"]`).forEach((btn) => {
+      if (btn.classList.contains('action-pill')) {
+        btn.setAttribute('aria-pressed', String(saved));
+        const label = btn.querySelector('span');
+        if (label) label.textContent = saved ? 'Saved' : 'Save';
+      }
+    });
+    if ($('#sheet').open) showFavourites();
+  }
+
+  function runSearch(query, chosen = {}) {
+    Object.assign(state.filters, { query, genre: chosen.genre || 'All', format: chosen.format || 'all', free: Boolean(chosen.free) });
     U.closeSheet();
     if (location.hash === '#/books') render();
     else location.hash = '#/books';
@@ -72,13 +134,13 @@
     if (location.hash === '#/checkout') render({ keepPlace: true });
   }
 
-  function add(bookId, format) {
+  function add(bookId, format, openCart = true) {
     const line = state.cart.find((l) => l.bookId === bookId && l.format === format);
     if (!line) state.cart.push({ bookId, format, qty: 1 });
     else if (format === 'ebook') U.toast('That e-book is already in your cart.');
     else line.qty = Math.min(10, line.qty + 1);
     updateCount();
-    showCart();
+    if (openCart) showCart();
   }
 
   const offerBox = $('#offer');
@@ -147,19 +209,25 @@
       render({ keepPlace: true });
       $(`[data-dropdown="${name}"] .dropdown-button`)?.focus({ preventScroll: true });
     },
-    read: (el) => root.IFReader.open(el.dataset.book),
+    'read-list': () => U.openSheet('Free to read', V.freeList()),
+    read: (el) => {
+      U.closeSheet();
+      root.IFReader.open(el.dataset.book);
+    },
+    'toggle-free': (el) => {
+      state.filters.free = !state.filters.free;
+      el.setAttribute('aria-pressed', String(state.filters.free));
+      $('#results').innerHTML = V.resultsHtml();
+      $('#count').textContent = V.countText();
+    },
     'close-reader': () => root.IFReader.close(),
     turn: (el) => root.IFReader.turn(Number(el.dataset.step)),
     'buy-from-reader': (el) => {
       root.IFReader.close();
       add(el.dataset.book, el.dataset.format);
     },
-    slide: (el) => el.closest('.hero').showSlide(Number(el.dataset.index)),
-    'slide-pause': (el) => {
-      const paused = el.getAttribute('aria-pressed') !== 'true';
-      el.setAttribute('aria-pressed', String(paused));
-      el.textContent = paused ? 'Play' : 'Pause';
-    },
+    'shelf-pick': (el) => el.closest('.shelf-hero').pick(el.dataset.book),
+    'shelf-back': (el) => el.closest('.shelf-hero').back(),
     'close-offer': () => offerBox.close(),
     'take-offer': () => {
       state.coupon = D.OFFER.code;
@@ -167,8 +235,71 @@
       location.hash = '#/books';
       U.toast(`${D.OFFER.code} applied. It comes off at checkout.`);
     },
+    'apply-coupon': () => {
+      const input = $('#coupon-code');
+      const code = input?.value.trim().toUpper();
+      if (code === D.OFFER.code) {
+        state.coupon = D.OFFER.code;
+        $('#summary').innerHTML = V.summaryHtml();
+        U.toast(`${D.OFFER.code} applied.`);
+      } else if (code) {
+        state.coupon = '';
+        $('#summary').innerHTML = V.summaryHtml();
+        U.toast('That discount code is not valid.');
+      } else {
+        state.coupon = '';
+        $('#summary').innerHTML = V.summaryHtml();
+      }
+    },
     add: (el) => add(el.dataset.book, el.dataset.format),
+    'buy-now': (el) => {
+      add(el.dataset.book, el.dataset.format, false);
+      location.hash = '#/checkout';
+    },
+    'go-back': () => {
+      if (history.length > 1) history.back();
+      else location.hash = '#/books';
+    },
     'open-cart': showCart,
+    'open-favourites': showFavourites,
+    'toggle-fav': (el) => toggleFav(el.dataset.book),
+    similar: () => {
+      const next = main.querySelector('.product ~ .block');
+      if (next) next.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else location.hash = '#/books';
+    },
+    'share-book': async (el) => {
+      const b = D.bookById(el.dataset.book);
+      if (!b) return;
+      const url = location.href;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: `${b.title} — Inked Feather`, text: `${b.title} by ${b.author}`, url });
+          return;
+        } catch (err) {
+          if (err?.name === 'AbortError') return;
+        }
+      }
+      let copied = false;
+      if (navigator.clipboard?.writeText) {
+        try { await navigator.clipboard.writeText(url); copied = true; } catch { /* fall back */ }
+      }
+      if (!copied) {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+        document.body.appendChild(ta);
+        ta.select();
+        try { copied = document.execCommand('copy'); } catch { copied = false; }
+        ta.remove();
+      }
+      U.toast(copied ? 'Book link copied to clipboard.' : 'Share link ready in your address bar.');
+    },
+    'footer-toggle': (el) => {
+      const expanded = el.getAttribute('aria-expanded') === 'true';
+      el.setAttribute('aria-expanded', String(!expanded));
+    },
     'close-sheet': U.closeSheet,
     qty: (el) => {
       const line = state.cart[Number(el.dataset.index)];
@@ -187,16 +318,10 @@
       $('#count').textContent = V.countText();
     },
     'clear-filters': (el) => {
-      Object.assign(state.filters, { genre: 'All', format: 'all', query: '' });
-      $('#header-q').value = '';
+      Object.assign(state.filters, { genre: 'All', format: 'all', query: '', free: false });
       if (el.tagName !== 'A') render();
     },
-    'open-search': () => {
-      U.openSheet('Search', root.IFSearch.markup('sheet-q'));
-      const form = $('#sheet [data-search]');
-      root.IFSearch.attach(form, runSearch, { persistent: true });
-      form.elements.q.focus();
-    },
+    'open-search': () => finder.open(),
     'pick-genre': (el) => {
       Object.assign(state.filters, { genre: el.dataset.genre, format: 'all', query: '' });
     },
@@ -220,9 +345,28 @@
   document.addEventListener('change', (event) => {
     const el = event.target;
     if (el.dataset.action !== 'format') return;
-    chosenFormat[el.dataset.book] = el.value;
-    render({ keepPlace: true });
-    $(`input[name="format"][value="${el.value}"]`)?.focus({ preventScroll: true });
+    const bookId = el.dataset.book;
+    const format = el.value;
+    chosenFormat[bookId] = format;
+    const b = D.bookById(bookId);
+    if (!b) return;
+    const soldOut = format !== 'ebook' && D.totalStock(b, format) === 0;
+    const note = main.querySelector('.format-note');
+    if (note) note.textContent = D.FORMATS[format].note;
+    const buyMain = main.querySelector('.buy-main');
+    if (buyMain) {
+      buyMain.dataset.format = format;
+      buyMain.disabled = soldOut;
+      buyMain.textContent = soldOut ? 'Out of stock' : `Add to cart, ${U.money(b.prices[format])}`;
+    }
+    buybar.querySelectorAll('[data-format]').forEach((btn) => { btn.dataset.format = format; });
+    syncBuybar();
+    const track = main.querySelector('.stage-track');
+    if (track) {
+      const slides = [...track.querySelectorAll('.stage-slide')];
+      const targetIdx = format === 'ebook' ? slides.findIndex((s) => s.dataset.slideKind === 'ebook') : 0;
+      if (targetIdx >= 0) track.scrollTo({ left: targetIdx * track.clientWidth, behavior: 'smooth' });
+    }
   });
 
   document.addEventListener('input', (event) => {
@@ -233,24 +377,19 @@
     }
   });
 
+  document.addEventListener('change', (event) => {
+    const el = event.target;
+    if (el.name === 'payment') {
+      const fields = document.querySelector('.payment-fields');
+      if (fields) fields.hidden = el.value !== 'Card';
+    }
+  });
+
   function showError(input, message) {
-    const error = input.closest('.field, .pin').querySelector('.field-error');
+    const error = input.closest('.field').querySelector('.field-error');
     error.textContent = message;
     error.hidden = !message;
     input.setAttribute('aria-invalid', String(Boolean(message)));
-  }
-
-  function submitPincode(form) {
-    const input = form.elements.pincode;
-    const value = input.value.trim();
-    if (!D.isPincode(value)) {
-      showError(input, 'Enter a 6-digit pincode, such as 560038.');
-      input.focus();
-      return;
-    }
-    state.pincode = value;
-    render({ keepPlace: true });
-    U.toast(`Your nearest warehouse is ${D.homeWarehouse(value).city}.`);
   }
 
   function subscribe(form) {
@@ -306,7 +445,6 @@
   document.addEventListener('submit', (event) => {
     event.preventDefault();
     const form = event.target;
-    if (form.dataset.form === 'pincode') submitPincode(form);
     if (form.dataset.form === 'checkout') placeOrder(form);
     if (form.dataset.form === 'news') subscribe(form);
   });
@@ -314,11 +452,18 @@
   /* The top bar steps aside while reading down and returns on the first scroll up. */
   let lastY = 0;
   root.addEventListener('scroll', () => {
+    if (purchaseActions && !buybarFrame) {
+      buybarFrame = root.requestAnimationFrame(() => {
+        buybarFrame = 0;
+        syncBuybar();
+      });
+    }
     const y = root.scrollY;
     if (Math.abs(y - lastY) < 6) return;
-    $('#topbar').classList.toggle('hidden', y > lastY && y > 120);
+    $('#topbar').classList.toggle('hidden', document.body.dataset.page !== 'book' && y > lastY && y > 120);
     lastY = y;
   }, { passive: true });
+  root.addEventListener('resize', syncBuybar, { passive: true });
 
   root.addEventListener('hashchange', () => {
     U.closeSheet();
@@ -330,11 +475,12 @@
   });
 
   document.querySelectorAll('[data-icon]').forEach((el) => el.insertAdjacentHTML('afterbegin', U.icon(el.dataset.icon)));
-  $('[data-footer-book]').innerHTML = U.volume(D.bookById('night-ferry'));
-  $('[data-header-search]').innerHTML = root.IFSearch.markup('header-q');
-  root.IFSearch.attach($('[data-header-search] form'), runSearch);
+  $('[data-header-search]').innerHTML = root.IFSearch.triggerHtml();
+  const finder = root.IFSearch.init(runSearch);
   root.IFReader.bind();
   render();
+  reveal(document.querySelector('.footer'), '.footer-cta, .footer-card');
   updateCount();
+  updateFavCount();
   scheduleOffer();
 })(window);
