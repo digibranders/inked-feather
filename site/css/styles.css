@@ -763,9 +763,9 @@ legend { font-weight: 600; font-size: .9rem; padding: 0; margin-bottom: 8px; }
   filter: drop-shadow(0 -1px 3px rgb(200 225 255 / 35%));
 }
 .offer-frame::before {
-  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 10px; z-index: 2; pointer-events: none;
-  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 10' preserveAspectRatio='none'><defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0%' stop-color='%23dbe9fc' stop-opacity='.92'/><stop offset='100%' stop-color='%23ffffff' stop-opacity='.95'/></linearGradient></defs><path d='M0 0h240v4.8C225 6.6 210 3.2 192 5C174 6.8 158 3.2 140 5C122 6.8 104 3.2 86 5C68 6.8 50 3.2 32 5C16 6.6 8 4.2 0 4.8Z' fill='url(%23g)'/></svg>") 0 0 / 240px 10px repeat-x;
-  filter: drop-shadow(0 2px 4px rgb(200 225 255 / 35%));
+  content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 10px; z-index: 2; pointer-events: none;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 10' preserveAspectRatio='none'><defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0%' stop-color='%23ffffff' stop-opacity='.95'/><stop offset='100%' stop-color='%23dbe9fc' stop-opacity='.88'/></linearGradient></defs><path d='M0 10h240V5.2C225 3.4 210 6.8 192 5C174 3.2 158 6.8 140 5C122 3.2 104 6.8 86 5C68 3.2 50 6.8 32 5C16 3.4 8 5.8 0 5.2Z' fill='url(%23g)'/></svg>") 0 0 / 240px 10px repeat-x;
+  filter: drop-shadow(0 -1px 3px rgb(200 225 255 / 35%));
 }
 @keyframes snowfall-near {
   from { transform: translate3d(0, 0, 0); }
