@@ -356,7 +356,7 @@
         <p class="format-note">${D.FORMATS[chosen].note}</p>
         <div class="product-purchase-actions">
           <button type="button" class="btn btn-solid btn-block buy-main" data-action="add" data-book="${b.id}" data-format="${chosen}" ${soldOut ? 'disabled' : ''}>
-            ${soldOut ? 'Out of stock' : `Add to cart, ${money(b.prices[chosen])}`}</button>
+            ${soldOut ? 'Out of stock' : `Add to cart ${money(b.prices[chosen])}`}</button>
           ${readButton(b, 'btn btn-line btn-block look')}
         </div>
         <h2>About the book</h2><p>${esc(b.blurb)}</p>
@@ -566,7 +566,7 @@
     return { title: `Order ${order.id}`, tab: 'orders', html };
   }
 
-  const face = (a) => `<img src="assets/authors/${a.id}.webp" alt="" width="480" height="480" decoding="async">`;
+  const face = (a) => `<img src="assets/authors/${a.id}.webp" alt="" width="480" height="480" loading="lazy" decoding="async">`;
 
   /* A public author page: who they are, their books, and the other authors. */
   function author(id) {
