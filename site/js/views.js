@@ -10,6 +10,35 @@
   const readButton = (book, className) => (root.IFReader.has(book.id)
     ? `<button type="button" class="${className}" data-action="read" data-book="${book.id}">Read ${root.IFReader.FREE_PAGES} pages free</button>` : '');
 
+  function reviewCard(review, compact = false) {
+    return `<article class="review-card${compact ? ' review-card-compact' : ''}">
+      <div class="review-card-head">
+        <span class="review-rating" role="img" aria-label="${review.rating} out of 5 stars">${review.rating}<span aria-hidden="true">★</span></span>
+        <time datetime="${review.date}">${esc(review.dateLabel)}</time>
+      </div>
+      <h4>${esc(review.title)}</h4><p>${esc(review.text)}</p>
+      <span class="review-by">${esc(review.reviewer)}</span>
+    </article>`;
+  }
+
+  function ratingsPreview(book, feedback) {
+    const path = `#/book/${book.id}/reviews`;
+    return `<section class="book-ratings wrap" aria-labelledby="ratings-title-${book.id}">
+      <h2 id="ratings-title-${book.id}">Ratings &amp; Reviews</h2>
+      <a class="ratings-summary" href="${path}" aria-label="View all ratings and reviews for ${esc(book.title)}">
+        <span class="ratings-score"><strong>${feedback.average.toFixed(1)}</strong><span aria-hidden="true">★</span></span>
+        <span class="ratings-meta"><span>${feedback.ratingCount} ratings</span><span class="ratings-divider" aria-hidden="true"></span><span>${feedback.reviewCount} reviews</span></span>
+        <span class="ratings-chevron" aria-hidden="true">${icon('arrow')}</span>
+      </a>
+      <div class="customer-reviews-heading">
+        <h3>Customer Reviews (${feedback.reviewCount})</h3>
+        <a href="${path}">View All<span class="sr-only"> reviews for ${esc(book.title)}</span></a>
+      </div>
+      <p class="reviews-note">Sample ratings and review copy for this local preview only; not customer feedback.</p>
+      <div class="review-preview-list">${feedback.reviews.map((review) => reviewCard(review, true)).join('')}</div>
+    </section>`;
+  }
+
   const hash = (text) => [...text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
   const isLight = (hex) => {
     const n = parseInt(hex.slice(1), 16);
@@ -42,6 +71,7 @@
       <div class="panel">
         <h2>${esc(b.title)}</h2>
         <p class="panel-by">${U.face(b.author)}<span>by <a href="#/author/${author.id}">${esc(b.author)}</a></span></p>
+        ${U.rating(b)}
         <p class="panel-blurb">${esc(b.blurb)}</p>
         <dl class="stats">${stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
         <div class="panel-actions"><a class="btn btn-cream" href="#/book/${b.id}">Get this book ${icon('arrow')}</a>${readButton(b, 'btn btn-glass')}</div>
@@ -256,11 +286,16 @@
   }
 
   function filteredBooks() {
-    const { genre, format, sort, query, free } = state.filters;
+    const { genre, format, sort, query, free, genres, formats, authors } = state.filters;
     const q = query.trim().toLowerCase();
-    const price = (b) => (format === 'all' ? Math.min(...Object.values(b.prices)) : b.prices[format]);
+    const price = (b) => {
+      const selectedFormats = formats.length ? formats : (format === 'all' ? Object.keys(b.prices) : [format]);
+      return Math.min(...selectedFormats.filter((f) => b.prices[f]).map((f) => b.prices[f]));
+    };
     const list = D.BOOKS.filter((b) => (genre === 'All' || b.genre === genre)
-      && (format === 'all' || b.prices[format])
+      && (!genres.length || genres.includes(b.genre))
+      && (formats.length ? formats.some((f) => b.prices[f]) : (format === 'all' || b.prices[format]))
+      && (!authors.length || authors.includes(b.author))
       && (!free || root.IFReader.has(b.id))
       && (!q || `${b.title} ${b.author}`.toLowerCase().includes(q)));
     const sorters = { new: (a, b) => b.year - a.year, low: (a, b) => price(a) - price(b), high: (a, b) => price(b) - price(a) };
@@ -283,27 +318,37 @@
   const HEADINGS = { all: 'Books', hardcover: 'Hardcovers', paperback: 'Paperbacks', ebook: 'E-books' };
 
   const subjectTab = (genre) => `<button type="button" class="subject" data-action="filter" data-group="genre" data-value="${genre}"
-    aria-pressed="${state.filters.genre === genre}">${genre === 'All' ? 'All subjects' : genre}</button>`;
+    aria-pressed="${state.filters.genres.length ? state.filters.genres.includes(genre) : state.filters.genre === genre}">${genre === 'All' ? 'All subjects' : genre}</button>`;
 
   /* A menu button with its own list, in place of the system select. */
   const dropdown = (name, label, options) => {
     const current = options.find(([value]) => value === state.filters[name]) || options[0];
+    const selectedFormats = name === 'format' ? state.filters.formats : [];
+    const currentLabel = selectedFormats.length > 1
+      ? `${selectedFormats.length} formats`
+      : selectedFormats.length === 1 ? D.FORMATS[selectedFormats[0]].label : current[1];
     return `<div class="dropdown" data-dropdown="${name}">
-      <button type="button" class="dropdown-button" data-action="dropdown" aria-haspopup="listbox" aria-expanded="false" aria-label="${label}: ${current[1]}">
-        <span>${current[1]}</span></button>
+      <button type="button" class="dropdown-button" data-action="dropdown" aria-haspopup="listbox" aria-expanded="false" aria-label="${label}: ${currentLabel}">
+        <span>${currentLabel}</span></button>
       <div class="dropdown-menu" role="listbox" aria-label="${label}" hidden>${options.map(([value, text]) => `
         <button type="button" class="dropdown-option" role="option" tabindex="-1" data-action="choose" data-value="${value}"
-          aria-selected="${state.filters[name] === value}">${text}</button>`).join('')}</div></div>`;
+          aria-selected="${selectedFormats.length ? selectedFormats.includes(value) : state.filters[name] === value}">${text}</button>`).join('')}</div></div>`;
   };
 
   /* One heading, one bar: subjects on the left, format and order on the right. */
   function books() {
     const formats = [['all', 'All formats'], ...Object.entries(D.FORMATS).map(([key, f]) => [key, f.label])];
     const orders = [['new', 'Newest first'], ['low', 'Price: low to high'], ['high', 'Price: high to low']];
+    const filterSummary = [
+      state.filters.genres.length ? `Genres: ${state.filters.genres.join(', ')}` : '',
+      state.filters.formats.length ? `Formats: ${state.filters.formats.map((f) => D.FORMATS[f].label).join(', ')}` : '',
+      state.filters.authors.length ? `Authors: ${state.filters.authors.join(', ')}` : '',
+    ].filter(Boolean).join(' · ');
     const html = `<div class="wrap page">
       <header class="listing-head"><h1>${HEADINGS[state.filters.format]}</h1><p id="count" aria-live="polite">${countText()}</p></header>
       ${state.filters.query ? `<p class="query">Results for “${esc(state.filters.query)}”
         <button type="button" class="link" data-action="clear-filters">Clear search</button></p>` : ''}
+      ${filterSummary ? `<p class="query">Filtered by ${esc(filterSummary)}</p>` : ''}
       <div class="filterbar">
         <div class="subjects" aria-label="Subject">${GENRES.map(subjectTab).join('')}</div>
         <div class="selects">${dropdown('format', 'Format', formats)}${dropdown('sort', 'Sort by', orders)}
@@ -323,6 +368,7 @@
     const style = root.IFCovers.style(b.id);
     const sample = root.IFSamples?.[b.id];
     const excerpt = sample?.paragraphs?.[0] || b.blurb;
+    const feedback = D.reviewData(b);
     const slides = [
       `<div class="stage-slide" data-slide-kind="volume"><span class="stage-book">${volume(b)}</span></div>`,
       `<div class="stage-slide" data-slide-kind="flat"><span class="stage-book stage-flat">${cover(b)}</span></div>`,
@@ -355,6 +401,7 @@
         </div>
         <h1>${esc(b.title)}</h1>
         <p class="by">${U.face(b.author)}<a href="#/author/${D.authorByName(b.author).id}">${esc(b.author)}</a></p>
+        ${U.rating(b)}
         <fieldset class="formats"><legend>Format</legend>${Object.keys(b.prices).map((f) => `
           <label class="format"><input type="radio" name="format" value="${f}" data-action="format" data-book="${b.id}" ${f === chosen ? 'checked' : ''}>
           <span><span class="format-name">${D.FORMATS[f].label}</span><span class="format-price">${money(b.prices[f])}</span></span></label>`).join('')}
@@ -368,6 +415,7 @@
         <h2>About the book</h2><p>${esc(b.blurb)}</p>
         <h2>Details</h2><dl class="details">${details.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
       </div></div>
+      ${ratingsPreview(b, feedback)}
       ${related.length ? shelf('Read next', related) : ''}`;
     const buyBar = soldOut ? '' : `
       <button type="button" class="btn btn-line" data-action="add" data-book="${b.id}" data-format="${chosen}">Add to cart</button>
@@ -408,6 +456,69 @@
     return { title: b.title, tab: 'books', html, buyBar, mount };
   }
 
+  function reviews(id, ratingFilter = 'all', sort = 'helpful') {
+    const b = D.bookById(id);
+    if (!b) return notFound();
+    const feedback = D.reviewData(b);
+    const filters = ['all', '5', '4', '3', '2', '1'];
+    const selectedFilter = filters.includes(String(ratingFilter)) ? String(ratingFilter) : 'all';
+    const sortOptions = [['helpful', 'Most helpful'], ['highest', 'Highest rating'], ['lowest', 'Lowest rating'], ['newest', 'Newest']];
+    const selectedSort = sortOptions.some(([value]) => value === sort) ? sort : 'helpful';
+    const compare = {
+      helpful: (a, c) => c.helpful - a.helpful,
+      highest: (a, c) => c.rating - a.rating || c.helpful - a.helpful,
+      lowest: (a, c) => a.rating - c.rating || c.helpful - a.helpful,
+      newest: (a, c) => c.date.localeCompare(a.date),
+    };
+    const matchingReviews = feedback.reviews
+      .filter((review) => selectedFilter === 'all' || review.rating === Number(selectedFilter))
+      .sort(compare[selectedSort]);
+    const distribution = feedback.distribution.map(({ rating, count }) => `
+      <div class="rating-bar-row">
+        <span>${rating} <span aria-hidden="true">★</span></span>
+        <span class="rating-bar-track" role="meter" aria-valuemin="0" aria-valuemax="${feedback.ratingCount}" aria-valuenow="${count}" aria-label="${rating} star ratings">
+          <span style="--bar-width:${count / feedback.ratingCount * 100}%"></span></span>
+        <span>${count}</span>
+      </div>`).join('');
+    const reviewFilters = [['all', 'All'], ...[5, 4, 3, 2, 1].map((rating) => [String(rating), `${rating} ★`])];
+    return {
+      title: `${b.title} Ratings & Reviews`,
+      tab: 'books',
+      html: `<div class="review-page wrap page">
+        <header class="review-page-head">
+          <a class="review-back" href="#/book/${b.id}" aria-label="Back to ${esc(b.title)}">${icon('arrow')}</a>
+          <div><h1>Ratings &amp; Reviews</h1><p>${esc(b.title)}</p></div>
+        </header>
+        <section class="rating-overview" aria-label="Ratings summary">
+          <div class="rating-overview-score">
+            <strong>${feedback.average.toFixed(1)} <span aria-hidden="true">★</span></strong>
+            <span>${feedback.ratingCount} ratings</span>
+            <span>${feedback.reviewCount} reviews</span>
+          </div>
+          <div class="rating-distribution" aria-label="Rating breakdown">${distribution}</div>
+        </section>
+        <div class="review-controls">
+          <div class="review-filters" role="group" aria-label="Filter reviews by rating">
+            ${reviewFilters.map(([value, label]) => `<button type="button" class="chip review-filter" data-action="review-filter" data-rating="${value}" aria-pressed="${selectedFilter === value}">${label}</button>`).join('')}
+          </div>
+          <label class="review-sort">Sort by
+            <select data-action="review-sort" aria-label="Sort reviews">
+              ${sortOptions.map(([value, label]) => `<option value="${value}" ${selectedSort === value ? 'selected' : ''}>${label}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        <section class="reviews-full" aria-labelledby="customer-reviews-title">
+          <div class="reviews-full-head"><h2 id="customer-reviews-title">Customer Reviews (${feedback.reviewCount})</h2>
+            <p class="reviews-note">Sample ratings and review copy for this local preview only; not customer feedback.</p>
+            <p class="review-results-count" aria-live="polite">Showing ${matchingReviews.length} of ${feedback.reviewCount}</p></div>
+          <div class="review-list-full">${matchingReviews.length
+            ? matchingReviews.map((review) => reviewCard(review)).join('')
+            : '<p class="reviews-empty">No sample reviews for this rating yet.</p>'}</div>
+        </section>
+      </div>`,
+    };
+  }
+
   const lineMeta = (line) => {
     const b = D.bookById(line.bookId);
     if (line.format === 'ebook') return 'Download';
@@ -432,7 +543,7 @@
     return `<p class="free-note">The first ${root.IFReader.FREE_PAGES} pages of these books are free to read, no account needed.</p>
       <ul class="free-list">${free.map((b) => `<li class="free-row">
         <span class="suggest-cover">${cover(b)}</span>
-        <span class="suggest-text"><strong>${esc(b.title)}</strong><span class="suggest-by">${U.face(b.author)}${esc(b.author)} · ${esc(b.genre)}</span></span>
+        <span class="suggest-text"><strong>${esc(b.title)}</strong><span class="suggest-by">${U.face(b.author)}${esc(b.author)} · ${esc(b.genre)}</span>${U.rating(b)}</span>
         <button type="button" class="btn btn-line btn-small" data-action="read" data-book="${b.id}">Read</button></li>`).join('')}</ul>`;
   }
 
@@ -444,7 +555,7 @@
     return `<ul class="free-list fav-list">${saved.map((b, i) => `<li class="free-row fav-row">
       <span class="fav-num">${i + 1}</span>
       <a class="suggest-cover" href="#/book/${b.id}" data-action="close-sheet">${cover(b)}</a>
-      <a class="suggest-text fav-link" href="#/book/${b.id}" data-action="close-sheet"><strong>${esc(b.title)}</strong><span class="suggest-by">${U.face(b.author)}${esc(b.author)} · ${money(Math.min(...Object.values(b.prices)))}</span></a>
+      <a class="suggest-text fav-link" href="#/book/${b.id}" data-action="close-sheet"><strong>${esc(b.title)}</strong><span class="suggest-by">${U.face(b.author)}${esc(b.author)} · ${money(Math.min(...Object.values(b.prices)))}</span>${U.rating(b)}</a>
       <button type="button" class="icon-btn fav-remove" data-action="toggle-fav" data-book="${b.id}" aria-label="Remove ${esc(b.title)} from favourites">${icon('close')}</button>
     </li>`).join('')}</ul>`;
   }
@@ -643,5 +754,5 @@
     html: `<div class="wrap page narrow"><h1>Page not found</h1><div class="empty"><a class="btn btn-solid" href="#/books">Browse the books</a></div></div>`,
   });
 
-  root.IFViews = { authors, author, home, books, book, checkout, orders, track, info, offer, notFound, resultsHtml, countText, summaryHtml, cartLines, freeList, favouritesLines };
+  root.IFViews = { authors, author, home, books, book, reviews, checkout, orders, track, info, offer, notFound, resultsHtml, countText, summaryHtml, cartLines, freeList, favouritesLines };
 })(window);

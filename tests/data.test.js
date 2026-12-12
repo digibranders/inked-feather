@@ -42,3 +42,16 @@ test('every book has an author profile, and every author has a book', () => {
   for (const item of data.BOOKS) assert.ok(data.authorByName(item.author), item.author);
   for (const profile of data.AUTHORS) assert.ok(data.booksBy(profile).length > 0, profile.name);
 });
+
+test('every book has clearly marked demo ratings and review copy', () => {
+  for (const item of data.BOOKS) {
+    const feedback = data.reviewData(item);
+    assert.equal(feedback.isDemo, true, item.id);
+    assert.ok(feedback.average >= 1 && feedback.average <= 5, item.id);
+    assert.ok(feedback.ratingCount > 0, item.id);
+    assert.equal(feedback.reviewCount, feedback.reviews.length, item.id);
+    assert.equal(feedback.distribution.reduce((sum, row) => sum + row.count, 0), feedback.ratingCount, item.id);
+    assert.ok(feedback.reviews.length > 0, item.id);
+    assert.match(feedback.reviews[0].text, /Sample review copy/, item.id);
+  }
+});
