@@ -7,6 +7,8 @@
   const { esc, money, icon, cover } = U;
 
   const BOOK_LIMIT = 10;
+  const TYPING_PAUSE_MS = 130;
+  const MOTION = { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' };
   const GENRES = [...new Set(D.BOOKS.map((b) => b.genre))];
   const FORMATS = [['all', 'All formats'], ...Object.entries(D.FORMATS).map(([key, f]) => [key, f.label])];
   const filt = { genres: new Set(), formats: new Set(), authors: new Set(), free: false };
@@ -61,7 +63,7 @@
   };
 
   const authorHtml = (a, query) => `<button type="button" class="finder-author" data-chip="authors" data-value="${esc(a.name)}" aria-pressed="${filt.authors.has(a.name)}">
-      <img src="assets/authors/${a.id}.webp" alt="" width="96" height="96"><span>${mark(a.name, query)}</span>
+      <img src="${a.photo || `assets/authors/${a.id}.webp`}" alt="" width="96" height="96"><span>${mark(a.name, query)}</span>
       ${filt.authors.has(a.name) ? '<span class="finder-author-check" aria-hidden="true">✓</span>' : ''}</button>`;
 
   const bookHtml = (b, query) => `<a class="finder-item" role="option" aria-selected="false" href="#/book/${b.id}">
@@ -114,9 +116,11 @@
     let active = -1;
 
     const items = () => [...list.querySelectorAll('[role=option]')];
-    const setActive = (index) => {
+    /* index -1 clears the selection; only the arrow keys wrap around the list. */
+    const setActive = (index, wrap = false) => {
       const all = items();
-      active = all.length ? (index + all.length) % all.length : -1;
+      if (!all.length || index === -1 && !wrap) active = -1;
+      else active = (index + all.length) % all.length;
       all.forEach((el, i) => el.setAttribute('aria-selected', String(i === active)));
       if (active >= 0) {
         all[active].scrollIntoView({ block: 'nearest' });
@@ -128,6 +132,55 @@
     const render = () => {
       list.innerHTML = resultsHtml(input.value);
       setActive(-1);
+    };
+    /* Redraw with motion: books and authors that stay slide to their new place, new ones fade up,
+       and the panel grows or shrinks instead of jumping. */
+    const calm = root.matchMedia('(prefers-reduced-motion: reduce)');
+    const cards = () => [...list.querySelectorAll('.finder-item, .finder-author')];
+    const cardKey = (el) => el.getAttribute('href') || el.dataset.value;
+    let resize = null;
+    const update = () => {
+      if (calm.matches || !list.animate) {
+        render();
+        return;
+      }
+      const before = new Map(cards().map((el) => [cardKey(el), el.getBoundingClientRect()]));
+      const fromHeight = dialog.getBoundingClientRect().height;
+      const scrolled = list.querySelector('.finder-authors')?.scrollLeft || 0;
+      if (resize) resize.cancel();
+      render();
+      const authors = list.querySelector('.finder-authors');
+      if (authors) authors.scrollLeft = scrolled;
+
+      let entering = 0;
+      cards().forEach((el) => {
+        const old = before.get(cardKey(el));
+        if (!old) {
+          el.animate([{ opacity: 0, transform: 'translateY(10px) scale(.98)' }, { opacity: 1, transform: 'none' }],
+            { ...MOTION, delay: Math.min(entering, 6) * 35, fill: 'backwards' });
+          entering += 1;
+          return;
+        }
+        const next = el.getBoundingClientRect();
+        const dx = old.left - next.left;
+        const dy = old.top - next.top;
+        if (dx || dy) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], MOTION);
+      });
+      list.querySelectorAll('.finder-none, .finder-filter-results').forEach((el) => el.animate([{ opacity: 0 }, { opacity: 1 }], MOTION));
+
+      const toHeight = dialog.getBoundingClientRect().height;
+      if (Math.abs(toHeight - fromHeight) > 1) resize = dialog.animate([{ height: `${fromHeight}px` }, { height: `${toHeight}px` }], MOTION);
+    };
+
+    let pending = 0;
+    const cancelPending = () => {
+      clearTimeout(pending);
+      pending = 0;
+    };
+    const flush = () => {
+      if (!pending) return;
+      cancelPending();
+      update();
     };
     const open = () => {
       if (dialog.open) return;
@@ -148,11 +201,16 @@
       });
     };
 
-    input.addEventListener('input', render);
+    input.addEventListener('input', () => {
+      cancelPending();
+      pending = setTimeout(flush, TYPING_PAUSE_MS);
+    });
     input.addEventListener('keydown', (event) => {
+      /* The arrows and Enter act on what was typed, so show those results first. */
+      if (['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) flush();
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
-        setActive(active + (event.key === 'ArrowDown' ? 1 : -1));
+        setActive(active + (event.key === 'ArrowDown' ? 1 : -1), true);
       } else if (event.key === 'Enter' && active >= 0) {
         event.preventDefault();
         items()[active].click();
@@ -174,7 +232,8 @@
         else if (value === 'all') filt[group].clear();
         else if (filt[group].has(value)) filt[group].delete(value);
         else filt[group].add(value);
-        render();
+        cancelPending();
+        update();
         return;
       }
       if (event.target.closest('a')) close();
@@ -187,7 +246,10 @@
     dialog.addEventListener('mousedown', (event) => {
       if (event.target === dialog) close();
     });
-    dialog.addEventListener('close', () => input.blur());
+    dialog.addEventListener('close', () => {
+      cancelPending();
+      input.blur();
+    });
     document.addEventListener('keydown', (event) => {
       const typing = /^(input|textarea|select)$/i.test(event.target.tagName) || event.target.isContentEditable;
       if ((event.key === '/' && !typing && !document.querySelector('dialog[open]')) || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {

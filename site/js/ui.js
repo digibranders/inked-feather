@@ -6,7 +6,7 @@
   /* The author's photograph, round, for use beside their name. */
   const face = (name) => {
     const a = D.authorByName(name);
-    return a ? `<img class="face" src="assets/authors/${a.id}.webp" alt="" width="96" height="96" loading="lazy" decoding="async">` : '';
+    return a ? `<img class="face" src="${a.photo || `assets/authors/${a.id}.webp`}" alt="" width="96" height="96" loading="lazy" decoding="async">` : '';
   };
 
   const loadFavs = () => {
@@ -16,11 +16,30 @@
     } catch { return []; }
   };
 
+  /* The cart survives a refresh. Only the choices are kept; the server decides prices. */
+  const loadBasket = () => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('if-basket') || '{}');
+      const cart = Array.isArray(raw.cart) ? raw.cart.filter((l) => {
+        const b = D.bookById(l && l.bookId);
+        return b && b.status !== 'draft' && b.prices[l.format] && Number.isInteger(l.qty) && l.qty > 0 && l.qty <= 10;
+      }).map(({ bookId, format, qty }) => ({ bookId, format, qty })) : [];
+      return { cart, coupon: typeof raw.coupon === 'string' ? raw.coupon : '', pincode: D.isPincode(raw.pincode || '') ? raw.pincode : '' };
+    } catch { return { cart: [], coupon: '', pincode: '' }; }
+  };
+  const basket = loadBasket();
+
   const state = {
-    cart: [], // { bookId, format, qty }
+    cart: basket.cart, // { bookId, format, qty }
     favourites: loadFavs(),
-    pincode: '',
-    coupon: '',
+    pincode: basket.pincode,
+    coupon: basket.coupon,
+    session: { phone: '', email: '' },
+    feedback: {}, // bookId -> ratings and reviews from the API
+    eligibility: {}, // bookId -> may this person review it
+    myOrders: null, // null until loaded; needs a phone sign-in
+    orderView: null,
+    orderError: '',
     orders: [],
     filters: { genre: 'All', format: 'all', genres: [], formats: [], authors: [], sort: 'new', query: '', free: false },
     reviews: { rating: 'all', sort: 'helpful' },
@@ -40,6 +59,8 @@
       'M231.65,194.55,198.46,36.75a16,16,0,0,0-19-12.39L132.65,34.42a16.08,16.08,0,0,0-12.3,19l33.19,157.8A16,16,0,0,0,169.16,224a16.25,16.25,0,0,0,3.38-.36l46.81-10.06A16.09,16.09,0,0,0,231.65,194.55ZM136,50.15c0-.06,0-.09,0-.09l46.8-10,3.33,15.87L139.33,66Zm10,47.38-3.35-15.9,46.82-10.06,3.34,15.9Zm70,100.41-46.8,10-3.33-15.87L212.67,182,216,197.85C216,197.91,216,197.94,216,197.94ZM104,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V48A16,16,0,0,0,104,32ZM56,48h48V64H56Zm48,160H56V192h48v16Z'],
     pin: ['M128,66a38,38,0,1,0,38,38A38,38,0,0,0,128,66Zm0,64a26,26,0,1,1,26-26A26,26,0,0,1,128,130Zm0-112a86.1,86.1,0,0,0-86,86c0,30.91,14.34,63.74,41.47,94.94a252.32,252.32,0,0,0,41.09,38,6,6,0,0,0,6.88,0,252.32,252.32,0,0,0,41.09-38c27.13-31.2,41.47-64,41.47-94.94A86.1,86.1,0,0,0,128,18Zm0,206.51C113,212.93,54,163.62,54,104a74,74,0,0,1,148,0C202,163.62,143,212.93,128,224.51Z',
       'M128,16a88.1,88.1,0,0,0-88,88c0,75.3,80,132.17,83.41,134.55a8,8,0,0,0,9.18,0C136,236.17,216,179.3,216,104A88.1,88.1,0,0,0,128,16Zm0,56a32,32,0,1,1-32,32A32,32,0,0,1,128,72Z'],
+    user: ['M230.92,212c-15.23-26.33-38.7-45.21-66.09-54.16a72,72,0,1,0-73.66,0C63.78,166.78,40.31,185.66,25.08,212a6,6,0,1,0,10.38,6C50.39,192.39,87,170,128,170s77.61,22.39,92.54,48a6,6,0,1,0,10.38-6ZM70,96a58,58,0,1,1,58,58A58.07,58.07,0,0,1,70,96Z',
+      'M230.93,220a8,8,0,0,1-6.93,4H32a8,8,0,0,1-6.92-12c15.23-26.33,38.7-45.21,66.09-54.16a72,72,0,1,1,73.66,0c27.39,8.95,50.86,27.83,66.09,54.16A8,8,0,0,1,230.93,220Z'],
     box: ['M222.72,67.91l-88-48.18a13.9,13.9,0,0,0-13.44,0l-88,48.18A14,14,0,0,0,26,80.18v95.64a14,14,0,0,0,7.28,12.27l88,48.18a13.92,13.92,0,0,0,13.44,0l88-48.18A14,14,0,0,0,230,175.82V80.18A14,14,0,0,0,222.72,67.91ZM127,30.25a2,2,0,0,1,1.92,0L212.51,76,178.57,94.57,94.05,48.31ZM122,223,39,177.57a2,2,0,0,1-1-1.75V86.66l84,46ZM43.49,76,81.56,55.15l84.51,46.26L128,122.24ZM218,175.82a2,2,0,0,1-1,1.75h0L134,223V132.64l36-19.71V152a6,6,0,0,0,12,0V106.37l36-19.71Z',
       'M223.68,66.15,135.68,18a15.88,15.88,0,0,0-15.36,0l-88,48.17a16,16,0,0,0-8.32,14v95.64a16,16,0,0,0,8.32,14l88,48.17a15.88,15.88,0,0,0,15.36,0l88-48.17a16,16,0,0,0,8.32-14V80.18A16,16,0,0,0,223.68,66.15ZM128,32l80.35,44L178.57,92.29l-80.35-44Zm0,88L47.65,76,81.56,57.43l80.35,44Zm88,55.85h0l-80,43.79V133.83l32-17.51V152a8,8,0,0,0,16,0V107.56l32-17.51v85.76Z'],
     search: ['M228.24,219.76l-51.38-51.38a86.15,86.15,0,1,0-8.48,8.48l51.38,51.38a6,6,0,0,0,8.48-8.48ZM38,112a74,74,0,1,1,74,74A74.09,74.09,0,0,1,38,112Z'],
@@ -55,6 +76,8 @@
     heart: ['M178,34c-20.65,0-38.73,8.88-50,23.89C116.73,42.88,98.65,34,78,34A60.07,60.07,0,0,0,18,94c0,29.2,18.2,59.59,54.1,90.31a334.68,334.68,0,0,0,53.06,37,6,6,0,0,0,5.68,0,334.68,334.68,0,0,0,53.06-37C219.8,153.59,238,123.2,238,94A60.07,60.07,0,0,0,178,34ZM128,209.11C111.59,199.64,30,149.72,30,94A48.05,48.05,0,0,1,78,46c20.28,0,37.31,10.83,44.45,28.27a6,6,0,0,0,11.1,0C140.69,56.83,157.72,46,178,46a48.05,48.05,0,0,1,48,48C226,149.72,144.41,199.64,128,209.11Z',
       'M240,94c0,70-103.79,126.66-108.21,129a8,8,0,0,1-7.58,0C119.79,220.66,16,164,16,94A62.07,62.07,0,0,1,78,32c20.65,0,38.73,8.88,50,23.89C139.27,40.88,157.35,32,178,32A62.07,62.07,0,0,1,240,94Z'],
     share: ['M176,160a39.89,39.89,0,0,0-28.62,12.09l-46.1-29.63a39.8,39.8,0,0,0,0-28.92l46.1-29.63a40,40,0,1,0-8.66-13.45l-46.1,29.63a40,40,0,1,0,0,55.82l46.1,29.63A40,40,0,1,0,176,160Zm0-128a24,24,0,1,1-24,24A24,24,0,0,1,176,32ZM64,152a24,24,0,1,1,24-24A24,24,0,0,1,64,152Zm112,72a24,24,0,1,1,24-24A24,24,0,0,1,176,224Z'],
+    check: ['M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z'],
+    star: ['M128,34L153.9,102.4L226.9,105.9L169.8,151.6L189.1,222.1L128,182L66.9,222.1L86.2,151.6L29.1,105.9L102.1,102.4Z'],
   };
   const icon = (name) => ICONS[name].map((path, i) => `<svg class="icon${ICONS[name].length > 1 ? (i ? ' icon-solid' : ' icon-line') : ''}" viewBox="0 0 256 256" aria-hidden="true"><path d="${path}"/></svg>`).join('');
 
@@ -111,10 +134,12 @@
 
   let returnFocus = null;
 
-  /* One sheet at a time: a bottom sheet on phones, a side drawer on wide screens. */
-  function openSheet(title, body) {
+  /* One sheet at a time: a bottom sheet on phones, a side drawer on wide screens.
+     `popup` shows it as a centred box on every screen instead. */
+  function openSheet(title, body, { popup = false } = {}) {
     const host = document.getElementById('sheet');
     if (!host.open) returnFocus = document.activeElement;
+    host.classList.toggle('is-popup', popup);
     host.innerHTML = `<div class="sheet-head"><h2>${esc(title)}</h2>
       <button type="button" class="icon-btn" data-action="close-sheet" aria-label="Close">${icon('close')}</button></div>
       <div class="sheet-body">${body}</div>`;
@@ -138,5 +163,9 @@
     toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
   }
 
-  root.IFUI = { state, esc, face, money, dayText, icon, cover, volume, bookCard, rating, openSheet, closeSheet, toast };
+  function persist() {
+    try { localStorage.setItem('if-basket', JSON.stringify({ cart: state.cart, coupon: state.coupon, pincode: state.pincode })); } catch { /* storage is full or blocked */ }
+  }
+
+  root.IFUI = { persist, state, esc, face, money, dayText, icon, cover, volume, bookCard, rating, openSheet, closeSheet, toast };
 })(window);

@@ -1,0 +1,177 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const D = require('../site/js/data.js');
+const A = require('../site/admin/model.js');
+
+const order = (status, extra = {}) => ({ status, events: [], payment: 'UPI', total: 500, lines: [], ...extra });
+
+test('sample orders are deterministic and keep the price paid', () => {
+  const a = A.createStore(D);
+  assert.deepEqual(a.orders, A.createStore(D).orders);
+  for (const o of a.orders) {
+    const sum = o.lines.reduce((total, line) => total + line.unit * line.qty, 0);
+    assert.equal(o.subtotal, sum);
+    assert.equal(o.total, sum - o.discount + o.shipping);
+    if (o.warehouse && ['shipped', 'delivered'].includes(o.status)) assert.ok(o.shipment.tracking);
+    if (o.status === 'return_requested') assert.ok(o.return.reason);
+  }
+});
+
+test('a parcel cannot be marked shipped without a courier and tracking number', () => {
+  const o = order('paid');
+  assert.equal(A.advance(o).status, 'packed');
+  assert.throws(() => A.advance(o), /courier/);
+  assert.throws(() => A.ship(o, { courier: 'Pigeon', tracking: 'AB12345678' }), /courier/);
+  assert.throws(() => A.ship(o, { courier: 'Delhivery', tracking: '12' }), /tracking/);
+  assert.equal(A.ship(o, { courier: 'Delhivery', tracking: ' ab12345678 ' }).shipment.tracking, 'AB12345678');
+  assert.equal(A.advance(o).status, 'delivered');
+  assert.throws(() => A.advance(o), /cannot move/);
+});
+
+test('only orders that have not shipped can be cancelled', () => {
+  assert.equal(A.cancel(order('packed')).status, 'cancelled');
+  assert.throws(() => A.cancel(order('shipped')), /cannot be cancelled/);
+});
+
+test('a return is approved, received, then refunded once', () => {
+  const o = order('return_requested', { return: { reason: 'Damaged' } });
+  assert.throws(() => A.refund(o), /not back/);
+  A.approveReturn(o);
+  assert.equal(A.receiveReturn(o).status, 'return_received');
+  assert.equal(A.refund(o).status, 'refunded');
+  assert.throws(() => A.refund(o), /not back/);
+});
+
+test('rejecting a return needs a reason and closes it as delivered', () => {
+  const o = order('return_requested', { return: { reason: 'Changed mind' } });
+  assert.throws(() => A.rejectReturn(o, '  '), /reason/);
+  assert.equal(A.rejectReturn(o, 'Outside the 7 day window').status, 'delivered');
+});
+
+test('an undelivered parcel comes back; unpaid cash on delivery owes no refund', () => {
+  const prepaid = order('shipped');
+  A.receiveReturn(A.markUndelivered(prepaid));
+  assert.equal(A.refundDue(prepaid), 500);
+  const cod = order('shipped', { payment: 'Cash on delivery' });
+  A.receiveReturn(A.markUndelivered(cod));
+  assert.equal(A.refundDue(cod), 0);
+  assert.equal(A.refund(cod).status, 'cancelled');
+});
+
+test('a refund keeps back the e-books, which cannot be returned', () => {
+  const lines = [{ format: 'paperback', unit: 400, qty: 1 }, { format: 'ebook', unit: 200, qty: 1 }];
+  assert.equal(A.refundDue(order('return_received', { lines, subtotal: 600, discount: 60, total: 540 })), 360);
+});
+
+test('returned copies go back into the warehouse that shipped them', () => {
+  const books = [{ id: 'a', stock: { paperback: [1, 1, 1, 1] } }];
+  A.restock(books, { warehouse: 'bom', lines: [{ bookId: 'a', format: 'paperback', qty: 2 }, { bookId: 'a', format: 'ebook', qty: 1 }] }, D.WAREHOUSES);
+  assert.deepEqual(books[0].stock.paperback, [1, 3, 1, 1]);
+});
+
+test('an invoice splits tax by place of supply and adds up to the order total', () => {
+  const store = A.createStore(D);
+  for (const o of store.orders.slice(0, 80)) {
+    const bill = A.invoice(D, o);
+    assert.equal(bill.lines.reduce((sum, l) => sum + l.amount, 0) + bill.shipping, o.total);
+    for (const line of bill.lines) assert.ok(Math.abs(line.taxable + line.tax - line.amount) < 0.011);
+    if (bill.intraState) assert.equal(bill.igst, 0);
+    else assert.equal(bill.cgst + bill.sgst, 0);
+    assert.ok(Math.abs(bill.cgst + bill.sgst + bill.igst - bill.lines.reduce((s, l) => s + l.tax, 0)) < 0.011);
+  }
+});
+
+test('ISBN-13 is checked by its last digit', () => {
+  assert.equal(A.validIsbn('978-0-306-40615-7'), true);
+  assert.equal(A.validIsbn('9780306406158'), false);
+  assert.equal(A.validIsbn('12345'), false);
+});
+
+test('a book can be saved as a draft but goes live only when complete', () => {
+  const draft = { title: 'New Book', author: 'Meera Raghavan', genre: 'Fiction', prices: { paperback: 299 }, pages: 200, year: 2026, blurb: '', isbn: '', hsn: '4901' };
+  assert.deepEqual(A.bookErrors(draft), []);
+  assert.deepEqual(A.missingToPublish(draft), ['description', 'cover']);
+  assert.deepEqual(A.missingToPublish({ ...draft, blurb: 'A story.', cover: 'data:image/png;base64,AA' }), []);
+  assert.match(A.bookErrors({ ...draft, title: ' ' }).join(), /title/);
+  assert.match(A.bookErrors({ ...draft, isbn: '123' }).join(), /ISBN/);
+  assert.match(A.bookErrors({ ...draft, prices: {} }).join(), /price/);
+});
+
+test('stock moves between warehouses without creating or losing copies', () => {
+  const stock = { paperback: [20, 4, 0, 9] };
+  A.transfer(stock, 'paperback', 0, 2, 5);
+  assert.deepEqual(stock.paperback, [15, 4, 5, 9]);
+  assert.throws(() => A.transfer(stock, 'paperback', 1, 0, 10), /only 4/);
+  assert.throws(() => A.transfer(stock, 'paperback', 1, 1, 1), /two different/);
+  assert.throws(() => A.transfer(stock, 'paperback', 0, 1, 0), /at least 1/);
+});
+
+test('low stock skips drafts and lists the emptiest first', () => {
+  const books = [
+    { id: 'a', stock: { paperback: [50, 3] } },
+    { id: 'b', stock: { hardcover: [0, 30] } },
+    { id: 'c', status: 'draft', stock: { paperback: [0, 0] } },
+  ];
+  assert.deepEqual(A.lowStock(books, 5).map((row) => [row.bookId, row.warehouse, row.copies]), [['b', 0, 0], ['a', 1, 3]]);
+});
+
+test('each role sees only its own work', () => {
+  assert.ok(A.can('owner', 'staff'));
+  assert.ok(A.can('operations', 'orders.fulfil'));
+  assert.ok(!A.can('operations', 'books.edit'));
+  assert.ok(!A.can('operations', 'orders.refund'));
+  assert.ok(!A.can('operations', 'sales.view'));
+  assert.ok(A.can('catalogue', 'books.edit'));
+  assert.ok(!A.can('catalogue', 'orders.view'));
+  assert.ok(A.can('accounts', 'orders.refund'));
+  assert.ok(!A.can('accounts', 'orders.fulfil'));
+  assert.ok(!A.can('nobody', 'orders.view'));
+});
+
+test('the last active owner cannot be demoted or switched off', () => {
+  const staff = [{ id: 's1', role: 'owner', active: true }, { id: 's2', role: 'operations', active: true }];
+  assert.throws(() => A.setRole(staff, 's1', 'accounts'), /owner/);
+  assert.throws(() => A.setActive(staff, 's1', false), /owner/);
+  A.setRole(staff, 's2', 'owner');
+  assert.equal(A.setRole(staff, 's1', 'accounts').role, 'accounts');
+});
+
+test('an invitation needs a name and a new, valid email', () => {
+  const staff = [{ id: 's1', email: 'a@b.in', role: 'owner', active: true }];
+  assert.throws(() => A.invite(staff, { name: '', email: 'x@y.in', role: 'catalogue' }), /name/);
+  assert.throws(() => A.invite(staff, { name: 'X', email: 'nope', role: 'catalogue' }), /email/);
+  assert.throws(() => A.invite(staff, { name: 'X', email: 'A@B.in', role: 'catalogue' }), /already/);
+  assert.equal(A.invite(staff, { name: 'X', email: 'x@y.in', role: 'catalogue' }).id, 's2');
+});
+
+test('money is tracked until it reaches the bank', () => {
+  const today = D.TODAY;
+  const ago = (days) => new Date(today.getTime() - days * 86400000).toISOString();
+  const cod = (status, days) => ({ payment: 'Cash on delivery', status, placed: ago(days), total: 500, lines: [] });
+  assert.equal(A.payment(cod('shipped', 2), today).state, 'to_collect');
+  assert.equal(A.payment(cod('delivered', 5), today).state, 'with_courier');
+  assert.equal(A.payment(cod('delivered', 20), today).state, 'overdue');
+  assert.equal(A.payment({ ...cod('delivered', 20), remittance: { reference: 'UTR1' } }, today).state, 'received');
+  assert.equal(A.payment({ payment: 'Card', status: 'paid', placed: ago(1), total: 1000 }, today).state, 'due');
+  assert.deepEqual(A.payment({ payment: 'Card', status: 'delivered', placed: ago(6), total: 1000 }, today), { state: 'received', amount: 1000, fee: 20, net: 980 });
+  assert.equal(A.payment({ payment: 'UPI', status: 'cancelled', placed: ago(6), total: 1000 }, today).state, 'none');
+});
+
+test('a courier payment is accepted only when the amount matches', () => {
+  const rows = [
+    { id: 'IF-1', total: 500 }, { id: 'IF-2', total: 250 },
+  ];
+  assert.throws(() => A.recordRemittance(rows, { amount: 700, reference: 'UTR12345' }), /₹750/);
+  assert.throws(() => A.recordRemittance(rows, { amount: 750, reference: '  ' }), /reference/);
+  assert.throws(() => A.recordRemittance([], { amount: 0, reference: 'UTR12345' }), /at least one/);
+  A.recordRemittance(rows, { amount: 750, reference: 'utr12345' });
+  assert.equal(rows[1].remittance.reference, 'UTR12345');
+});
+
+test('sample data has cash waiting with couriers, some of it overdue', () => {
+  const { orders, staff } = A.createStore(D);
+  for (const o of orders.filter((x) => x.payment === 'Cash on delivery')) assert.ok(o.warehouse, `${o.id} is a download paid in cash`);
+  const states = orders.filter((o) => o.payment === 'Cash on delivery').map((o) => A.payment(o, D.TODAY).state);
+  for (const state of ['with_courier', 'overdue', 'received']) assert.ok(states.includes(state), state);
+  assert.deepEqual(staff.map((s) => s.role), ['owner', 'operations', 'catalogue', 'accounts']);
+});

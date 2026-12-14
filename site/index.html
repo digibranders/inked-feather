@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&display=swap" rel="stylesheet">
   <link rel="preconnect" href="https://api.fontshare.com">
   <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css?v=312">
+  <link rel="stylesheet" href="css/styles.css?v=362">
 </head>
 <body>
   <a class="skip" href="#main" onclick="event.preventDefault(); document.getElementById('main').focus();">Skip to content</a>
@@ -28,10 +28,13 @@
       </nav>
       <button type="button" class="icon-btn back-btn" data-action="go-back" data-icon="arrow" aria-label="Go back"></button>
       <button type="button" class="icon-btn search-btn" data-action="open-search" data-icon="search" aria-label="Search books"></button>
-      <a class="brand" href="#/"><img src="assets/wordmark.webp?v=2" alt="Inked Feather Publication" width="760" height="196"></a>
+      <a class="brand" href="#/"><img src="assets/wordmark.webp?v=349" alt="Inked Feather Publication" width="760" height="196"></a>
       <div class="tools">
         <div class="header-search" data-header-search></div>
-        <a class="icon-btn orders-btn" href="#/orders" data-icon="box" aria-label="Your orders"></a>
+        <div class="account-menu">
+          <button type="button" class="icon-btn account-btn" data-icon="user" data-account-toggle aria-label="Account" aria-expanded="false" aria-controls="account-pop"></button>
+          <div class="account-pop" id="account-pop" hidden></div>
+        </div>
         <button type="button" class="icon-btn fav-btn" data-action="open-favourites" data-icon="heart" aria-label="Favourites"><span class="badge" data-fav-count hidden>0</span></button>
         <button type="button" class="icon-btn cart-btn" data-action="open-cart" data-icon="bag" aria-label="Open cart"><span class="badge" data-count hidden>0</span></button>
       </div>
@@ -117,19 +120,22 @@
     <a href="#/" data-tab="home" data-icon="home"><span>Home</span></a>
     <a href="#/books" data-tab="books" data-icon="books"><span>Books</span></a>
     <a href="#/orders" data-tab="orders" data-icon="box"><span>Orders</span></a>
+    <a href="#/account" data-tab="account" data-icon="user"><span>Account</span></a>
   </nav>
   <dialog id="sheet" class="sheet"></dialog>
   <dialog id="offer" class="offer" aria-labelledby="offer-title"></dialog>
   <dialog id="reader" class="reader" aria-label="Free sample pages"></dialog>
   <div id="toast" class="toast" role="status"></div>
 
-  <script src="js/data.js?v=312"></script>
-  <script src="js/covers.js?v=312"></script>
-  <script src="js/samples.js?v=312"></script>
-  <script src="js/ui.js?v=312"></script>
-  <script src="js/search.js?v=312"></script>
-  <script src="js/reader.js?v=312"></script>
-  <script src="js/views.js?v=312"></script>
-  <script src="js/app.js?v=312"></script>
+  <script src="js/data.js?v=362"></script>
+  <script src="js/api.js?v=362"></script>
+  <script src="js/covers.js?v=362"></script>
+  <script src="js/samples.js?v=362"></script>
+  <script src="admin/publish.js?v=362"></script>
+  <script src="js/ui.js?v=362"></script>
+  <script src="js/search.js?v=362"></script>
+  <script src="js/reader.js?v=362"></script>
+  <script src="js/views.js?v=362"></script>
+  <script src="js/app.js?v=362"></script>
 </body>
 </html>
