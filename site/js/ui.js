@@ -22,7 +22,8 @@
     pincode: '',
     coupon: '',
     orders: [],
-    filters: { genre: 'All', format: 'all', sort: 'new', query: '', free: false },
+    filters: { genre: 'All', format: 'all', genres: [], formats: [], authors: [], sort: 'new', query: '', free: false },
+    reviews: { rating: 'all', sort: 'helpful' },
   };
 
   const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -79,7 +80,14 @@
   }
 
   const fromPrice = (book) => Math.min(...Object.values(book.prices));
-  const formatList = (book) => Object.keys(book.prices).map((f) => D.FORMATS[f].label).join(' · ');
+  const formatList = (book) => Object.keys(book.prices).map((f) => D.FORMATS[f].label.replace('-', '\u2011')).join(' · ');
+  const rating = (book) => {
+    const feedback = D.reviewData(book);
+    const average = feedback.average.toFixed(1);
+    return `<span class="rating-line" aria-label="${feedback.isDemo ? 'Demo ' : ''}rating ${average} out of 5, ${feedback.ratingCount} ratings">
+      <span class="rating-stars" style="--rating-fill:${feedback.average / 5 * 100}%" aria-hidden="true">★★★★★</span>
+      <strong>${average}</strong><span class="rating-count">(${feedback.ratingCount})</span></span>`;
+  };
 
   /* On hover the front cover swings open to show the first lines inside. */
   function bookCard(book) {
@@ -95,6 +103,7 @@
       <a class="card-info" href="#/book/${book.id}">
         <span class="card-title">${esc(book.title)}</span>
         <span class="card-author">${face(book.author)}<span>${esc(book.author)}</span></span>
+        ${rating(book)}
         <span class="card-price">From ${money(fromPrice(book))}</span>
         <span class="card-formats">${formatList(book)}</span></a>
     </article>`;
@@ -129,5 +138,5 @@
     toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
   }
 
-  root.IFUI = { state, esc, face, money, dayText, icon, cover, volume, bookCard, openSheet, closeSheet, toast };
+  root.IFUI = { state, esc, face, money, dayText, icon, cover, volume, bookCard, rating, openSheet, closeSheet, toast };
 })(window);

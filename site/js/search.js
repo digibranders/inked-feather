@@ -7,10 +7,11 @@
   const { esc, money, icon, cover } = U;
 
   const BOOK_LIMIT = 10;
-  const GENRES = ['All', ...new Set(D.BOOKS.map((b) => b.genre))];
+  const GENRES = [...new Set(D.BOOKS.map((b) => b.genre))];
   const FORMATS = [['all', 'All formats'], ...Object.entries(D.FORMATS).map(([key, f]) => [key, f.label])];
-  const filt = { genre: 'All', format: 'all', free: false };
-  const isFiltered = () => filt.genre !== 'All' || filt.format !== 'all' || filt.free;
+  const filt = { genres: new Set(), formats: new Set(), authors: new Set(), free: false };
+  const isFiltered = () => filt.genres.size || filt.formats.size || filt.authors.size || filt.free;
+  const finderChip = (group, value, label, on) => `<button type="button" class="chip finder-filter" data-chip="${group}" data-value="${value}" aria-pressed="${on}">${esc(label)}</button>`;
 
   const lower = (text) => text.trim().toLowerCase();
   const fromPrice = (book) => Math.min(...Object.values(book.prices));
@@ -19,15 +20,16 @@
     const q = lower(query);
     if (!q && !isFiltered()) return D.BOOKS.filter((b) => b.year === 2026).slice(0, 5);
     return D.BOOKS.filter((b) => (!q || `${b.title} ${b.author} ${b.genre}`.toLowerCase().includes(q))
-      && (filt.genre === 'All' || b.genre === filt.genre)
-      && (filt.format === 'all' || b.prices[filt.format])
+      && (!filt.genres.size || filt.genres.has(b.genre))
+      && (!filt.formats.size || [...filt.formats].some((format) => b.prices[format]))
+      && (!filt.authors.size || filt.authors.has(b.author))
       && (!filt.free || root.IFReader.has(b.id)));
   }
 
   function findAuthors(query) {
     const q = lower(query);
-    if (!q) return D.AUTHORS.slice(0, 6);
-    return D.AUTHORS.filter((a) => `${a.name} ${a.writes}`.toLowerCase().includes(q));
+    const matches = D.AUTHORS.filter((a) => !q || `${a.name} ${a.writes}`.toLowerCase().includes(q));
+    return !q && !filt.authors.size ? matches.slice(0, 6) : matches;
   }
 
   /* Wrap the typed words where they appear, so a result shows why it matched. */
@@ -39,48 +41,54 @@
     return `${esc(text.slice(0, at))}<mark>${esc(text.slice(at, at + q.length))}</mark>${esc(text.slice(at + q.length))}`;
   };
 
-  const chip = (group, value, label, on) => `<button type="button" class="chip" data-chip="${group}" data-value="${value}" aria-pressed="${on}">${esc(label)}</button>`;
-
-  const drop = (group, label, options, current) => `<div class="dropdown" data-finder-drop="${group}">
-      <button type="button" class="dropdown-button" aria-expanded="false">${esc(label)}</button>
-      <div class="dropdown-menu" hidden>${options.map(([v, text]) => `<button type="button" class="dropdown-option" data-chip="${group}" data-value="${v}" aria-selected="${current === v}">${esc(text)}</button>`).join('')}</div>
-    </div>`;
-
   const filtersHtml = () => {
-    const genreLabel = filt.genre === 'All' ? 'All subjects' : filt.genre;
-    const formatLabel = FORMATS.find(([v]) => v === filt.format)?.[1] || 'All formats';
-    return `<div class="finder-selects" role="group" aria-label="Narrow by subject and format">
-        ${drop('genre', genreLabel, GENRES.map((g) => [g, g === 'All' ? 'All subjects' : g]), filt.genre)}
-        ${drop('format', formatLabel, FORMATS, filt.format)}
-        <button type="button" class="chip chip-free" data-chip="free" data-value="toggle" aria-pressed="${filt.free}">Free to read</button>
-      </div>
-      <div class="finder-chips" role="group" aria-label="Narrow by subject and format">
-        ${GENRES.map((g) => chip('genre', g, g, filt.genre === g)).join('')}
-        <span class="finder-gap" aria-hidden="true"></span>
-        ${FORMATS.map(([v, label]) => chip('format', v, label, filt.format === v)).join('')}${chip('free', 'toggle', 'Free to read', filt.free)}
+    return `<div class="finder-chips" role="group" aria-label="Filter books">
+        <div class="finder-filter-row finder-genres" role="group" aria-label="Genre">
+          <span class="finder-filter-label">Genre</span>
+          <div class="finder-filter-options">
+            ${finderChip('genres', 'all', 'All genres', !filt.genres.size)}
+            ${GENRES.map((genre) => finderChip('genres', genre, genre, filt.genres.has(genre))).join('')}
+          </div>
+        </div>
+        <div class="finder-filter-row finder-formats" role="group" aria-label="Format">
+          <span class="finder-filter-label">Format</span>
+          <div class="finder-filter-options">
+            ${FORMATS.map(([format, label]) => finderChip('formats', format, label, format === 'all' ? !filt.formats.size : filt.formats.has(format))).join('')}
+            <button type="button" class="finder-free" data-chip="free" data-value="toggle" aria-pressed="${filt.free}"><span class="finder-free-mark" aria-hidden="true"></span>Free to read</button>
+          </div>
+        </div>
       </div>`;
   };
 
-  const authorHtml = (a, query) => `<a class="finder-author" role="option" aria-selected="false" href="#/author/${a.id}">
-      <img src="assets/authors/${a.id}.webp" alt="" width="96" height="96"><span>${mark(a.name, query)}</span></a>`;
+  const authorHtml = (a, query) => `<button type="button" class="finder-author" data-chip="authors" data-value="${esc(a.name)}" aria-pressed="${filt.authors.has(a.name)}">
+      <img src="assets/authors/${a.id}.webp" alt="" width="96" height="96"><span>${mark(a.name, query)}</span>
+      ${filt.authors.has(a.name) ? '<span class="finder-author-check" aria-hidden="true">✓</span>' : ''}</button>`;
 
   const bookHtml = (b, query) => `<a class="finder-item" role="option" aria-selected="false" href="#/book/${b.id}">
       <span class="finder-cover">${cover(b)}</span>
       <span class="finder-text"><strong>${mark(b.title, query)}</strong><span class="finder-by">${U.face(b.author)}${mark(b.author, query)}</span>
-        <span class="finder-price">${money(fromPrice(b))}</span></span></a>`;
+        ${U.rating(b)}<span class="finder-price">${money(fromPrice(b))}</span></span></a>`;
 
   function resultsHtml(query) {
     const q = lower(query);
-    const active = Boolean(q) || isFiltered();
+    const filtered = isFiltered();
     const authors = findAuthors(query);
     const books = findBooks(query);
     const authorBlock = authors.length
       ? `<section class="finder-section" aria-label="Authors"><h3>${q ? 'Authors' : 'Our authors'}</h3><div class="finder-authors">${authors.map((a) => authorHtml(a, query)).join('')}</div></section>` : '';
+    if (filtered) {
+      const count = books.length;
+      const summary = count ? `${count} ${count === 1 ? 'book' : 'books'}` : 'No books match these filters.';
+      const all = count ? `<button type="button" class="btn btn-solid finder-all">See all ${count} ${count === 1 ? 'result' : 'results'}</button>` : '';
+      return `${filtersHtml()}${authorBlock}<div class="finder-filter-results"><h3 class="finder-filter-count">${summary}</h3>${all}</div>`;
+    }
+
+    const active = Boolean(q);
     const bookBlock = books.length
       ? `<section class="finder-section" aria-label="Books"><h3>${active ? `${books.length} ${books.length === 1 ? 'book' : 'books'}` : 'New this season'}</h3>
           <div class="finder-books">${books.slice(0, BOOK_LIMIT).map((b) => bookHtml(b, query)).join('')}</div></section>`
       : `<p class="finder-none">No book matches “${esc(query.trim())}”. Try a title, an author or a subject.</p>`;
-    const all = active && books.length ? `<button type="submit" class="btn btn-solid finder-all">See all ${books.length} ${books.length === 1 ? 'result' : 'results'}</button>` : '';
+    const all = active && books.length ? `<button type="button" class="btn btn-solid finder-all">See all ${books.length} ${books.length === 1 ? 'result' : 'results'}</button>` : '';
     return `${filtersHtml()}${authorBlock}${bookBlock}${all}`;
   }
 
@@ -125,10 +133,20 @@
       if (dialog.open) return;
       dialog.showModal();
       render();
-      input.focus();
+      /* Always start at the top, whatever was scrolled last time. */
+      const body = dialog.querySelector('.finder-body');
+      body.scrollTop = 0;
+      input.focus({ preventScroll: true });
       input.select();
+      requestAnimationFrame(() => { body.scrollTop = 0; });
     };
     const close = () => dialog.open && dialog.close();
+    const submitSearch = () => {
+      close();
+      onSubmit(input.value.trim(), {
+        genres: [...filt.genres], formats: [...filt.formats], authors: [...filt.authors], free: filt.free,
+      });
+    };
 
     input.addEventListener('input', render);
     input.addEventListener('keydown', (event) => {
@@ -142,28 +160,20 @@
     });
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      close();
-      onSubmit(input.value.trim(), { ...filt });
+      submitSearch();
     });
     list.addEventListener('click', (event) => {
-      const dropBtn = event.target.closest('[data-finder-drop] .dropdown-button');
-      if (dropBtn) {
-        const box = dropBtn.closest('.dropdown');
-        const menu = box.querySelector('.dropdown-menu');
-        const openNext = menu.hidden;
-        list.querySelectorAll('[data-finder-drop]').forEach((d) => {
-          d.querySelector('.dropdown-menu').hidden = true;
-          d.querySelector('.dropdown-button').setAttribute('aria-expanded', 'false');
-        });
-        menu.hidden = !openNext;
-        dropBtn.setAttribute('aria-expanded', String(openNext));
+      if (event.target.closest('.finder-all')) {
+        submitSearch();
         return;
       }
       const picked = event.target.closest('[data-chip]');
       if (picked) {
         const { chip: group, value } = picked.dataset;
         if (group === 'free') filt.free = !filt.free;
-        else filt[group] = value;
+        else if (value === 'all') filt[group].clear();
+        else if (filt[group].has(value)) filt[group].delete(value);
+        else filt[group].add(value);
         render();
         return;
       }

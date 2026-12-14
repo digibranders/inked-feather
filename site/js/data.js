@@ -157,6 +157,46 @@
       prices: { paperback: 399, ebook: 199 }, stock: { paperback: [19, 164, 95, 142] } },
   ];
 
+  function reviewData(book) {
+    const seed = Number.isInteger(book.seed) ? book.seed : [...book.id].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+    const ratingCount = 18 + ((seed * 17) % 183);
+    const fiveStarShare = 60 + (seed % 8);
+    const distribution = [
+      { rating: 5, share: fiveStarShare },
+      { rating: 4, share: 21 - (seed % 8) },
+      { rating: 3, share: 11 },
+      { rating: 2, share: 5 },
+      { rating: 1, share: 3 },
+    ].map(({ rating, share }) => ({ rating, count: Math.floor(ratingCount * share / 100) }));
+    distribution[0].count += ratingCount - distribution.reduce((sum, item) => sum + item.count, 0);
+    const average = Number((distribution.reduce((sum, item) => sum + item.rating * item.count, 0) / ratingCount).toFixed(1));
+    const reviews = [{
+      rating: 5,
+      title: 'A thoughtful read',
+      text: `Sample review copy for ${book.title}. Replace with verified reader feedback before launch.`,
+      reviewer: 'Demo reader',
+      date: '2026-12-12',
+      dateLabel: 'Dec 12, 2026',
+      helpful: 8,
+    }, {
+      rating: 4,
+      title: 'Worth returning to',
+      text: `Demo-only placeholder review for ${book.title}.`,
+      reviewer: 'Demo reader',
+      date: '2026-12-05',
+      dateLabel: 'Dec 5, 2026',
+      helpful: 3,
+    }];
+    return {
+      average,
+      ratingCount,
+      reviewCount: reviews.length,
+      distribution,
+      isDemo: true,
+      reviews,
+    };
+  }
+
   /* Sample profiles, to be replaced with each author's own words and photograph. */
   const AUTHORS = [
     { id: 'meera-raghavan', name: 'Meera Raghavan', from: 'Bhuj, Gujarat', writes: 'Fiction and poetry',
@@ -221,7 +261,7 @@
 
   const api = {
     AUTHORS, authorByName, authorById, booksBy, OFFER, discountFor, TODAY, FREE_SHIPPING_FROM, SHIPPING_FEE, FORMATS, WAREHOUSES, BOOKS,
-    bookById, warehouseById, isPincode, homeWarehouse, totalStock, route, subtotal, shippingFor,
+    bookById, warehouseById, isPincode, homeWarehouse, totalStock, route, subtotal, shippingFor, reviewData,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

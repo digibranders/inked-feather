@@ -36,10 +36,13 @@
   }
 
   function resolve() {
-    const [page = '', id = ''] = location.hash.replace(/^#\/?/, '').split('/');
-    document.body.dataset.page = page || 'home';
+    const [page = '', id = '', section = ''] = location.hash.replace(/^#\/?/, '').split('/');
+    const isReviewPage = page === 'book' && section === 'reviews';
+    document.body.dataset.page = isReviewPage ? 'reviews' : page || 'home';
     const routes = {
-      '': V.home, books: V.books, book: () => V.book(id, chosenFormat[id]),
+      '': V.home, books: V.books, book: () => (isReviewPage
+        ? V.reviews(id, state.reviews.rating, state.reviews.sort)
+        : section ? V.notFound() : V.book(id, chosenFormat[id])),
       checkout: V.checkout, orders: V.orders, order: () => V.track(id), info: () => V.info(id), author: () => V.author(id), authors: V.authors,
     };
     return (routes[page] || V.notFound)();
@@ -132,7 +135,11 @@
   }
 
   function runSearch(query, chosen = {}) {
-    Object.assign(state.filters, { query, genre: chosen.genre || 'All', format: chosen.format || 'all', free: Boolean(chosen.free) });
+    Object.assign(state.filters, {
+      query, genre: 'All', format: 'all',
+      genres: [...(chosen.genres || [])], formats: [...(chosen.formats || [])], authors: [...(chosen.authors || [])],
+      free: Boolean(chosen.free),
+    });
     U.closeSheet();
     if (location.hash === '#/books') render();
     else location.hash = '#/books';
@@ -207,6 +214,13 @@
   }
   document.addEventListener('keydown', dropdownKeys);
 
+  /* Re-draw the sheet and the page behind it, so the count and the results stay in step. */
+  function refreshFilters() {
+    const body = document.querySelector('#sheet .sheet-body');
+    if (location.hash.startsWith('#/books')) render({ keepPlace: true });
+    if (body && $('#sheet').open) body.innerHTML = V.filterSheet();
+  }
+
   const actions = {
     dropdown: (el) => {
       const box = el.closest('.dropdown');
@@ -215,7 +229,9 @@
     },
     choose: (el) => {
       const name = el.closest('.dropdown').dataset.dropdown;
-      state.filters[name] = el.dataset.value;
+      const scope = el.closest('.dropdown').dataset.scope === 'reviews' ? state.reviews : state.filters;
+      scope[name] = el.dataset.value;
+      if (name === 'format') state.filters.formats = [];
       render({ keepPlace: true });
       $(`[data-dropdown="${name}"] .dropdown-button`)?.focus({ preventScroll: true });
     },
@@ -323,20 +339,47 @@
     filter: (el) => {
       const { group, value } = el.dataset;
       state.filters[group] = value;
+      if (group === 'genre') state.filters.genres = [];
+      if (group === 'format') state.filters.formats = [];
       document.querySelectorAll(`[data-group="${group}"]`).forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.value === value)));
       $('#results').innerHTML = V.resultsHtml();
       $('#count').textContent = V.countText();
     },
+    'open-filters': () => U.openSheet('Filters', V.filterSheet()),
+    fchip: (el) => {
+      const { group, value } = el.dataset;
+      if (group === 'free') state.filters.free = !state.filters.free;
+      else {
+        const list = state.filters[group];
+        const at = list.indexOf(value);
+        if (at < 0) list.push(value); else list.splice(at, 1);
+        /* the chips take over from the single-choice tabs and menu */
+        if (group === 'genres') state.filters.genre = 'All';
+        if (group === 'formats') state.filters.format = 'all';
+      }
+      refreshFilters();
+    },
+    'filters-clear': () => {
+      Object.assign(state.filters, { genre: 'All', format: 'all', genres: [], formats: [], authors: [], free: false });
+      refreshFilters();
+    },
+    'filters-show': () => U.closeSheet(),
     'clear-filters': (el) => {
-      Object.assign(state.filters, { genre: 'All', format: 'all', query: '', free: false });
+      Object.assign(state.filters, { genre: 'All', format: 'all', genres: [], formats: [], authors: [], query: '', free: false });
       if (el.tagName !== 'A') render();
+    },
+    'review-filter': (el) => {
+      const { rating } = el.dataset;
+      state.reviews.rating = rating;
+      render({ keepPlace: true });
+      main.querySelector(`[data-action="review-filter"][data-rating="${rating}"]`)?.focus({ preventScroll: true });
     },
     'open-search': () => finder.open(),
     'pick-genre': (el) => {
-      Object.assign(state.filters, { genre: el.dataset.genre, format: 'all', query: '' });
+      Object.assign(state.filters, { genre: el.dataset.genre, format: 'all', genres: [], formats: [], authors: [], query: '' });
     },
     'pick-format': (el) => {
-      Object.assign(state.filters, { format: el.dataset.format, genre: 'All', query: '' });
+      Object.assign(state.filters, { format: el.dataset.format, genre: 'All', genres: [], formats: [], authors: [], query: '' });
     },
   };
 
@@ -396,6 +439,12 @@
 
   document.addEventListener('change', (event) => {
     const el = event.target;
+    if (el.dataset.action === 'review-sort') {
+      state.reviews.sort = el.value;
+      render({ keepPlace: true });
+      main.querySelector('[data-action="review-sort"]')?.focus({ preventScroll: true });
+      return;
+    }
     if (el.name === 'payment') {
       const fields = document.querySelector('.payment-fields');
       if (fields) fields.hidden = el.value !== 'Card';
