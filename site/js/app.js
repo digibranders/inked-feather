@@ -214,6 +214,13 @@
   }
   document.addEventListener('keydown', dropdownKeys);
 
+  /* Re-draw the sheet and the page behind it, so the count and the results stay in step. */
+  function refreshFilters() {
+    const body = document.querySelector('#sheet .sheet-body');
+    if (location.hash.startsWith('#/books')) render({ keepPlace: true });
+    if (body && $('#sheet').open) body.innerHTML = V.filterSheet();
+  }
+
   const actions = {
     dropdown: (el) => {
       const box = el.closest('.dropdown');
@@ -222,7 +229,8 @@
     },
     choose: (el) => {
       const name = el.closest('.dropdown').dataset.dropdown;
-      state.filters[name] = el.dataset.value;
+      const scope = el.closest('.dropdown').dataset.scope === 'reviews' ? state.reviews : state.filters;
+      scope[name] = el.dataset.value;
       if (name === 'format') state.filters.formats = [];
       render({ keepPlace: true });
       $(`[data-dropdown="${name}"] .dropdown-button`)?.focus({ preventScroll: true });
@@ -337,6 +345,25 @@
       $('#results').innerHTML = V.resultsHtml();
       $('#count').textContent = V.countText();
     },
+    'open-filters': () => U.openSheet('Filters', V.filterSheet()),
+    fchip: (el) => {
+      const { group, value } = el.dataset;
+      if (group === 'free') state.filters.free = !state.filters.free;
+      else {
+        const list = state.filters[group];
+        const at = list.indexOf(value);
+        if (at < 0) list.push(value); else list.splice(at, 1);
+        /* the chips take over from the single-choice tabs and menu */
+        if (group === 'genres') state.filters.genre = 'All';
+        if (group === 'formats') state.filters.format = 'all';
+      }
+      refreshFilters();
+    },
+    'filters-clear': () => {
+      Object.assign(state.filters, { genre: 'All', format: 'all', genres: [], formats: [], authors: [], free: false });
+      refreshFilters();
+    },
+    'filters-show': () => U.closeSheet(),
     'clear-filters': (el) => {
       Object.assign(state.filters, { genre: 'All', format: 'all', genres: [], formats: [], authors: [], query: '', free: false });
       if (el.tagName !== 'A') render();

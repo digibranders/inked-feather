@@ -335,6 +335,24 @@
           aria-selected="${selectedFormats.length ? selectedFormats.includes(value) : state.filters[name] === value}">${text}</button>`).join('')}</div></div>`;
   };
 
+  const activeFilters = () => state.filters.genres.length + state.filters.formats.length + state.filters.authors.length + (state.filters.free ? 1 : 0);
+
+  /* The filter sheet: raised chips that press in when chosen, and a live count on the button. */
+  function filterSheet() {
+    const chip = (group, value, label, on, photo = '') => `<button type="button" class="fs-chip${photo ? ' fs-chip-person' : ''}" data-action="fchip" data-group="${group}" data-value="${esc(value)}" aria-pressed="${on}">${photo ? `<img src="${photo}" alt="" width="28" height="28" loading="lazy" decoding="async">` : ''}${esc(label)}</button>`;
+    const f = state.filters;
+    const n = filteredBooks().length;
+    return `<div class="fs">
+      <section class="fs-group"><h3>Subject</h3><div class="fs-chips">${GENRES.filter((g) => g !== 'All').map((g) => chip('genres', g, g, f.genres.includes(g))).join('')}</div></section>
+      <section class="fs-group"><h3>Format</h3><div class="fs-chips">${Object.entries(D.FORMATS).map(([key, fm]) => chip('formats', key, fm.label, f.formats.includes(key))).join('')}</div></section>
+      <section class="fs-group"><h3>Author</h3><div class="fs-chips">${D.AUTHORS.map((a) => chip('authors', a.name, a.name, f.authors.includes(a.name), `assets/authors/${a.id}.webp`)).join('')}</div></section>
+      <section class="fs-group"><h3>Reading</h3><div class="fs-chips">${chip('free', 'free', 'Free to read', f.free)}</div></section>
+      <div class="fs-foot">
+        <button type="button" class="fs-clear" data-action="filters-clear">Clear all</button>
+        <button type="button" class="fs-show" data-action="filters-show" ${n ? '' : 'disabled'}>${n ? `Show ${n} ${n === 1 ? 'book' : 'books'}` : 'No books match'}</button>
+      </div></div>`;
+  }
+
   /* One heading, one bar: subjects on the left, format and order on the right. */
   function books() {
     const formats = [['all', 'All formats'], ...Object.entries(D.FORMATS).map(([key, f]) => [key, f.label])];
@@ -352,7 +370,7 @@
       <div class="filterbar">
         <div class="subjects" aria-label="Subject">${GENRES.map(subjectTab).join('')}</div>
         <div class="selects">${dropdown('format', 'Format', formats)}${dropdown('sort', 'Sort by', orders)}
-          <button type="button" class="chip chip-free" data-action="toggle-free" aria-pressed="${state.filters.free}">Free to read</button></div>
+          <button type="button" class="filters-btn" data-action="open-filters" aria-haspopup="dialog">Filters${activeFilters() ? `<b>${activeFilters()}</b>` : ''}</button></div>
       </div>
       <div id="results">${resultsHtml()}</div></div>`;
     return { title: 'Books', tab: 'books', html };
@@ -473,12 +491,13 @@
     const matchingReviews = feedback.reviews
       .filter((review) => selectedFilter === 'all' || review.rating === Number(selectedFilter))
       .sort(compare[selectedSort]);
+    const compactCount = (n) => (n >= 1000 ? `${(n / 1000).toFixed(2).replace(/\.?0+$/, '')}k` : String(n));
     const distribution = feedback.distribution.map(({ rating, count }) => `
       <div class="rating-bar-row">
-        <span>${rating} <span aria-hidden="true">★</span></span>
+        <span>${rating}<span aria-hidden="true">★</span></span>
         <span class="rating-bar-track" role="meter" aria-valuemin="0" aria-valuemax="${feedback.ratingCount}" aria-valuenow="${count}" aria-label="${rating} star ratings">
           <span style="--bar-width:${count / feedback.ratingCount * 100}%"></span></span>
-        <span>${count}</span>
+        <span>${compactCount(count)}</span>
       </div>`).join('');
     const reviewFilters = [['all', 'All'], ...[5, 4, 3, 2, 1].map((rating) => [String(rating), `${rating} ★`])];
     return {
@@ -487,7 +506,7 @@
       html: `<div class="review-page wrap page">
         <header class="review-page-head">
           <a class="review-back" href="#/book/${b.id}" aria-label="Back to ${esc(b.title)}">${icon('arrow')}</a>
-          <div><h1>Ratings &amp; Reviews</h1><p>${esc(b.title)}</p></div>
+          <h1>Ratings &amp; Reviews</h1>
         </header>
         <section class="rating-overview" aria-label="Ratings summary">
           <div class="rating-overview-score">
@@ -501,11 +520,13 @@
           <div class="review-filters" role="group" aria-label="Filter reviews by rating">
             ${reviewFilters.map(([value, label]) => `<button type="button" class="chip review-filter" data-action="review-filter" data-rating="${value}" aria-pressed="${selectedFilter === value}">${label}</button>`).join('')}
           </div>
-          <label class="review-sort">Sort by
-            <select data-action="review-sort" aria-label="Sort reviews">
-              ${sortOptions.map(([value, label]) => `<option value="${value}" ${selectedSort === value ? 'selected' : ''}>${label}</option>`).join('')}
-            </select>
-          </label>
+          <div class="review-sort">
+            <div class="dropdown" data-dropdown="sort" data-scope="reviews">
+              <button type="button" class="dropdown-button" data-action="dropdown" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort by: ${sortOptions.find(([value]) => value === selectedSort)[1]}"><span class="sort-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20V4M8 4 4.5 7.5M8 4l3.5 3.5M16 4v16M16 20l-3.5-3.5M16 20l3.5-3.5"/></svg></span><span>${sortOptions.find(([value]) => value === selectedSort)[1]}</span></button>
+              <div class="dropdown-menu" role="listbox" aria-label="Sort by" hidden>${sortOptions.map(([value, label]) => `
+                <button type="button" class="dropdown-option" role="option" tabindex="-1" data-action="choose" data-value="${value}" aria-selected="${selectedSort === value}">${label}</button>`).join('')}</div>
+            </div>
+          </div>
         </div>
         <section class="reviews-full" aria-labelledby="customer-reviews-title">
           <div class="reviews-full-head"><h2 id="customer-reviews-title">Customer Reviews (${feedback.reviewCount})</h2>
@@ -754,5 +775,5 @@
     html: `<div class="wrap page narrow"><h1>Page not found</h1><div class="empty"><a class="btn btn-solid" href="#/books">Browse the books</a></div></div>`,
   });
 
-  root.IFViews = { authors, author, home, books, book, reviews, checkout, orders, track, info, offer, notFound, resultsHtml, countText, summaryHtml, cartLines, freeList, favouritesLines };
+  root.IFViews = { authors, author, home, books, book, reviews, checkout, orders, track, info, offer, notFound, resultsHtml, countText, summaryHtml, cartLines, freeList, filterSheet, favouritesLines };
 })(window);

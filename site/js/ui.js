@@ -80,7 +80,7 @@
   }
 
   const fromPrice = (book) => Math.min(...Object.values(book.prices));
-  const formatList = (book) => Object.keys(book.prices).map((f) => D.FORMATS[f].label).join(' · ');
+  const formatList = (book) => Object.keys(book.prices).map((f) => D.FORMATS[f].label.replace('-', '\u2011')).join(' · ');
   const rating = (book) => {
     const feedback = D.reviewData(book);
     const average = feedback.average.toFixed(1);

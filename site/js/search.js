@@ -54,8 +54,8 @@
           <span class="finder-filter-label">Format</span>
           <div class="finder-filter-options">
             ${FORMATS.map(([format, label]) => finderChip('formats', format, label, format === 'all' ? !filt.formats.size : filt.formats.has(format))).join('')}
+            <button type="button" class="finder-free" data-chip="free" data-value="toggle" aria-pressed="${filt.free}"><span class="finder-free-mark" aria-hidden="true"></span>Free to read</button>
           </div>
-          <button type="button" class="finder-free" data-chip="free" data-value="toggle" aria-pressed="${filt.free}"><span class="finder-free-mark" aria-hidden="true"></span>Free to read</button>
         </div>
       </div>`;
   };
@@ -133,8 +133,12 @@
       if (dialog.open) return;
       dialog.showModal();
       render();
-      input.focus();
+      /* Always start at the top, whatever was scrolled last time. */
+      const body = dialog.querySelector('.finder-body');
+      body.scrollTop = 0;
+      input.focus({ preventScroll: true });
       input.select();
+      requestAnimationFrame(() => { body.scrollTop = 0; });
     };
     const close = () => dialog.open && dialog.close();
     const submitSearch = () => {
