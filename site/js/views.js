@@ -698,10 +698,10 @@
   }
 
   /* The deal line, the select-all row and every book in the cart: shared by the drawer and the full bag page. */
-  function cartList({ showFree = true } = {}) {
+  function cartList({ showFree = true, showDeal = true } = {}) {
     const picked = U.chosen();
     const all = picked.length === state.cart.length;
-    return `${cartDeal({ showFree })}<div class="cart-head"><label class="tick"><input type="checkbox" data-action="toggle-all" ${all ? 'checked' : ''}><span class="tick-box" aria-hidden="true">${icon('check')}</span><span>Select all</span></label><p class="cart-count">${picked.length} of ${state.cart.length} selected</p></div>
+    return `${showDeal ? cartDeal({ showFree }) : ''}<div class="cart-head"><label class="tick"><input type="checkbox" data-action="toggle-all" ${all ? 'checked' : ''}><span class="tick-box" aria-hidden="true">${icon('check')}</span><span>Select all</span></label><p class="cart-count">${picked.length} of ${state.cart.length} selected</p></div>
     <ul class="lines">${state.cart.map((line, i) => {
       const b = D.bookById(line.bookId);
       const price = b.prices[line.format];
@@ -836,7 +836,7 @@
     const picked = U.chosen();
     const summary = picked.length ? bagSummary(picked) : '<p class="cart-none">Tick the books you want to buy now.</p><button type="button" class="btn btn-solid btn-block bag-buy" disabled>Checkout</button>';
     return { title: 'Bag', tab: 'orders', html: `<div class="wrap page bag-page">
-      <div class="bag-main"><h1 class="bag-title">My shopping cart <span>(${state.cart.reduce((n, l) => n + l.qty, 0)})</span></h1>${cartList({ showFree: false })}</div>
+      <div class="bag-main"><h1 class="bag-title">My shopping cart <span>(${state.cart.reduce((n, l) => n + l.qty, 0)})</span></h1>${cartList({ showDeal: false })}</div>
       <aside class="bag-summary" aria-label="Order summary">${summary}${payMethods()}</aside></div>` };
   }
 
