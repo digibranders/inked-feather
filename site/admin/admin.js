@@ -5,9 +5,41 @@
   const A = window.IFAdmin;
   const P = window.IFPublish;
   const store = A.createStore(D);
+  /* Roles the owner made earlier come back, so a reload does not lose them. */
+  const ROLES_KEY = 'if-roles';
+  try { (JSON.parse(localStorage.getItem(ROLES_KEY)) || []).forEach((r) => A.defineRole(r)); } catch { /* damaged or missing: only the built in roles */ }
+  const saveRoles = () => {
+    const custom = Object.entries(A.ROLES).filter(([, r]) => r.custom).map(([key, r]) => ({ label: r.label, permissions: A.PERMISSIONS[key] }));
+    try { localStorage.setItem(ROLES_KEY, JSON.stringify(custom)); } catch { /* full storage: the roles last for this visit */ }
+  };
   /* Saved edits go on top after the sample orders are made, so past orders do not change. */
   P.applyAdmin(D);
   const $ = (selector, scope = document) => scope.querySelector(selector);
+
+  /* ---- the store's side of things: orders, returns, reviews and messages kept in the same browser ---- */
+  const Bridge = window.IFBridge;
+  function pullLive() {
+    const db = Bridge.load();
+    Bridge.syncIn(store.orders, db);
+    store.reviews.splice(0, store.reviews.length, ...Bridge.reviewsFrom(db), ...store.reviews.filter((r) => r.source !== 'store'));
+    store.messages = Bridge.messagesFrom(db);
+  }
+  /* What staff just did goes back for the store to see, and stock counts are kept. */
+  function pushLive() {
+    const db = Bridge.load();
+    const notified = Bridge.notify(db, store.orders);
+    if (Bridge.writeBack(db, store.orders) || notified) Bridge.save(db);
+    P.saveStock(D);
+  }
+  store.messages = [];
+  pullLive();
+  /* Codes saved from here earlier come back, and sample codes stay samples. */
+  Object.values(P.read().offers).forEach((saved) => {
+    const at = store.offers.findIndex((o) => o.code === saved.code);
+    const record = { code: saved.code, kind: saved.kind || 'percent', amount: saved.amount || 0, minOrder: saved.minOrder || 0, subject: saved.subject || '', detail: P.describeOffer(saved).detail, used: 0, ends: saved.endsOn ? new Date(`${saved.endsOn}T00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'No end date', active: saved.active, rate: saved.rate, endsOn: saved.endsOn };
+    record.promote = Boolean(saved.promote);
+    if (at < 0) store.offers.unshift(record); else Object.assign(store.offers[at], { active: saved.active, endsOn: saved.endsOn, ends: record.ends, promote: record.promote });
+  });
 
   const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = (value) => `₹${value.toLocaleString('en-IN')}`;
@@ -44,20 +76,31 @@
   const stateTag = (record) => `<span class="status"><span class="dot ${record.status === 'draft' ? '' : 'is-green'}"></span>${record.status === 'draft' ? 'Draft' : 'Live'}</span>`;
 
   /* ---- who is signed in ---- */
+  /* Signed-in staff stay signed in in this browser until they sign out. A real server would use a secure, expiring login. */
   const SESSION_KEY = 'if-admin-staff';
+  const remembered = {
+    get: () => { try { return localStorage.getItem(SESSION_KEY); } catch { return null; } },
+    set: (id) => { try { localStorage.setItem(SESSION_KEY, id); } catch { /* signed in for this visit only */ } },
+    clear: () => { try { localStorage.removeItem(SESSION_KEY); } catch { /* nothing to forget */ } },
+  };
   const DEMO_CODE = '123456';
-  let me = store.staff.find((p) => p.id === sessionStorage.getItem(SESSION_KEY) && p.active) || null;
+  /* The second step stands in for an authenticator app. */
+  const SECOND_CODE = '654321';
+  let me = store.staff.find((p) => p.id === remembered.get() && p.active) || null;
+  /* Where each person lands: authors have no overview, only their own books. */
+  const landing = () => (me && me.role === 'author' ? 'mine' : 'overview');
   const allowed = (permission) => Boolean(me) && (!permission || A.can(me.role, permission));
-  const PAGE_PERMS = { overview: '', orders: 'orders.view', payments: 'payments.view', books: 'books.view', inventory: 'inventory.view', authors: 'books.view', reviews: 'reviews', offers: 'offers', staff: 'staff' };
+  const PAGE_PERMS = { overview: 'overview', orders: 'orders.view', payments: 'payments.view', books: 'books.view', inventory: 'inventory.view', authors: 'books.view', reviews: 'reviews', offers: 'offers', staff: 'staff' };
   const ACTION_PERMS = {
     'bulk-pack': 'orders.fulfil', 'bulk-slips': 'orders.fulfil', 'order-next': 'orders.fulfil', 'order-rto': 'orders.fulfil', 'return-receive': 'orders.fulfil',
-    'doc-slip': 'orders.fulfil', 'doc-invoice': 'orders.view', export: 'orders.view', 'order-cancel': 'orders.manage', 'return-approve': 'orders.manage',
+    'doc-slip': 'orders.fulfil', 'doc-credit': 'orders.refund', 'doc-invoice': 'orders.view', export: 'orders.view', 'order-cancel': 'orders.manage', 'return-approve': 'orders.manage', 'return-close': 'orders.manage', 'ebook-remove': 'books.edit', 'staff-twostep': 'staff', 'role-delete': 'staff', 'backup-download': 'settings', 'restore-apply': 'settings', 'import-apply': 'books.edit', 'books-export': 'books.view', 'offer-show': 'offers',
     'order-refund': 'orders.refund', review: 'reviews', 'offer-toggle': 'offers', 'staff-toggle': 'staff', remit: 'payments.record',
   };
-  const FORM_PERMS = { author: 'books.edit', book: 'books.edit', move: 'inventory.move', offer: 'offers', ship: 'orders.fulfil', reject: 'orders.manage', invite: 'staff', remit: 'payments.record' };
-  const DRAWER_PERMS = { order: 'orders.view', book: 'books.edit', 'new-book': 'books.edit', move: 'inventory.move', author: 'books.edit', 'new-author': 'books.edit', 'new-offer': 'offers', invite: 'staff', remit: 'payments.record' };
+  const FORM_PERMS = { role: 'staff', author: 'books.edit', book: 'books.edit', move: 'inventory.move', offer: 'offers', ship: 'orders.fulfil', reject: 'orders.manage', invite: 'staff', remit: 'payments.record' };
+  const DRAWER_PERMS = { order: 'orders.view', book: 'books.edit', 'new-book': 'books.edit', move: 'inventory.move', author: 'books.edit', 'new-author': 'books.edit', 'new-offer': 'offers', 'new-role': 'staff', backup: 'settings', import: 'books.edit', invite: 'staff', remit: 'payments.record' };
 
   const EXTRA_TASKS = [];
+  const EXTRA_SEARCH = [];
   const LISTS = {};
 
   /* ---- derived figures ---- */
@@ -78,11 +121,11 @@
 
   /* ---- view state ---- */
   const ui = {
-    orders: { tab: 'all', q: '', warehouse: 'all', picked: new Set(), shown: 25 },
+    orders: { tab: 'all', q: '', warehouse: 'all', picked: new Set() },
     books: { q: '', genre: 'all' },
     stock: { format: 'paperback', q: '', lowOnly: false },
     reviews: { tab: 'pending' },
-    payments: { tab: 'cod', shown: 25 },
+    payments: { tab: 'cod' },
   };
 
   const head = (title, note, actions = '') => `<div class="head"><div><h1>${title}</h1>${note ? `<p>${note}</p>` : ''}</div>${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
@@ -101,6 +144,56 @@
       <button type="button" role="tab" class="sub-item" data-action="tab" data-key="${subnav.key}" data-value="${value}" aria-selected="${value === subnav.current}">${label}${count === undefined ? '' : `<span class="num">${count}</span>`}</button>`).join('')}</div>` : '';
     $('.work-body').classList.toggle('has-sub', Boolean(subnav));
   }
+
+  /* ---- account menu ---- */
+  const accountButton = $('#account-btn');
+  const accountMenu = $('#account-menu');
+  const accountItems = () => [...accountMenu.querySelectorAll('[role=menuitem]')];
+  const item = (glyph, label, attrs, extra = '') => `<button type="button" role="menuitem" class="account-item" tabindex="-1" ${attrs}>${icon(glyph)}<span>${label}</span>${extra}</button>`;
+
+  function renderAccount() {
+    $('.account-caret').innerHTML = icon('down');
+    accountMenu.innerHTML = `<div class="account-id"><span class="who-mark big" aria-hidden="true">${esc(initials(me.name))}</span>
+        <span class="account-who"><strong>${esc(me.name)}</strong><small>${esc(me.email)}</small><span class="role-chip">${A.ROLES[me.role].label}</span></span></div>
+      <div class="account-sep" role="separator"></div>
+      ${item('user', 'Your profile', 'data-action="open" data-target="profile:"')}
+      ${item('search', 'Search', 'data-action="palette"', `<kbd>${isMac ? '⌘' : 'Ctrl'} K</kbd>`)}
+      <a role="menuitem" class="account-item" tabindex="-1" href="../index.html">${icon('trade')}<span>View storefront</span></a>
+      <div class="account-sep" role="separator"></div>
+      ${item('logout', 'Sign out', 'data-action="signout"')}`;
+  }
+
+  function openAccount(from = 'first') {
+    accountMenu.hidden = false;
+    accountButton.setAttribute('aria-expanded', 'true');
+    const items = accountItems();
+    items[from === 'last' ? items.length - 1 : 0].focus();
+  }
+
+  function closeAccount(returnFocus = false) {
+    if (accountMenu.hidden) return;
+    accountMenu.hidden = true;
+    accountButton.setAttribute('aria-expanded', 'false');
+    if (returnFocus) accountButton.focus();
+  }
+
+  accountButton.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      openAccount(event.key === 'ArrowUp' ? 'last' : 'first');
+    }
+  });
+  accountMenu.addEventListener('keydown', (event) => {
+    const items = accountItems();
+    const at = items.indexOf(document.activeElement);
+    const move = { ArrowDown: (at + 1) % items.length, ArrowUp: (at - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[event.key];
+    if (move !== undefined) { event.preventDefault(); items[move].focus(); }
+    else if (event.key === 'Escape') { event.preventDefault(); closeAccount(true); }
+    else if (event.key === 'Tab') closeAccount();
+  });
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('.account') || event.target.closest('[role=menuitem]')) closeAccount();
+  });
 
   /* ---- closing the main sidebar ---- */
   const SIDE_KEY = 'if-admin-side-closed';
@@ -158,10 +251,10 @@
         .map(({ w, n }) => ({ need: 'orders.fulfil', tone: 'is-amber', title: `Pack ${plural(n, 'order')} in ${w.city}`, note: `Courier cut-off ${w.cutoff}`, count: n, href: `#/orders?tab=paid&warehouse=${w.id}` })),
       { need: 'orders.fulfil', tone: 'is-blue', title: 'Packed parcels to hand over', note: 'Add the courier and tracking number', count: countBy('packed'), href: '#/orders?tab=packed' },
       { need: 'orders.manage', tone: 'is-red', title: 'Returns waiting for a decision', note: 'Approve or reply within two days', count: countBy('return_requested'), href: '#/orders?tab=returns' },
-      { need: 'orders.refund', tone: 'is-amber', title: 'Refunds due', note: 'The parcel is back in the warehouse', count: countBy('return_received'), href: '#/orders?tab=returns' },
+      { need: 'orders.refund', tone: 'is-amber', title: 'Refunds due', note: 'Returned parcels and cancelled paid orders', count: store.orders.filter((o) => A.amountToRefund(o)).length, href: '#/payments?tab=refunds' },
       { need: 'payments.view', tone: 'is-red', title: 'Cash overdue from couriers', note: 'Delivered more than a week ago', count: overdue.length, href: '#/payments' },
-      { need: 'inventory.view', tone: 'is-red', title: 'Editions running low', note: `Fewer than ${A.LOW_STOCK} copies in a warehouse`, count: A.lowStock(D.BOOKS).length, href: '#/inventory?low=1' },
-      { need: 'reviews', tone: 'is-blue', title: 'Reviews to approve', note: 'Not visible on the store yet', count: pendingReviews(), href: '#/reviews' },
+      ...['paperback', 'hardcover'].map((format) => ({ need: 'inventory.view', tone: 'is-red', title: `${D.FORMATS[format].label}s running low`, note: `Fewer than ${A.LOW_STOCK} copies in a warehouse`, count: new Set(A.lowStock(D.BOOKS).filter((r) => r.format === format).map((r) => r.bookId)).size, href: `#/inventory?low=1&format=${format}` })),
+      { need: 'reviews', tone: 'is-blue', title: 'Reviews to approve', note: 'Waiting for a decision', count: pendingReviews(), href: '#/reviews' },
       { need: 'books.edit', tone: 'is-amber', title: 'Draft books', note: 'Hidden from the store', count: drafts, href: '#/books' },
       ...EXTRA_TASKS.map((task) => task()),
     ].filter((t) => t.count && allowed(t.need));
@@ -211,7 +304,7 @@
 
   function ordersList() {
     const list = filteredOrders();
-    const rows = list.slice(0, ui.orders.shown);
+    const rows = list;
     const picked = ui.orders.picked;
     const allPicked = rows.length > 0 && rows.every((o) => picked.has(o.id));
     const ready = [...picked].filter((id) => store.orders.find((o) => o.id === id).status === 'paid').length;
@@ -221,7 +314,7 @@
       <button type="button" class="link" data-action="bulk-clear">Clear</button></div>` : '';
     if (!list.length) return `<div class="table-wrap"><p class="empty">No order matches these filters. <button type="button" class="link" data-action="reset-orders">Show all orders</button></p></div>`;
     return `${bulk}<div class="table-wrap"><table>
-      <thead><tr><th class="check"><input type="checkbox" data-pick-all ${allPicked ? 'checked' : ''} aria-label="Select all shown orders"></th>
+      <thead><tr><th class="check"><input type="checkbox" data-pick-all ${allPicked ? 'checked' : ''} aria-label="Select all orders on this page"></th>
         <th>Order</th><th>Customer</th><th class="hide-md">Items</th><th class="hide-md">Ships from</th><th class="hide-md">Payment</th><th class="hide-sm">Status</th><th class="r">Total</th></tr></thead>
       <tbody>${rows.map((o) => `<tr data-open="order:${o.id}" class="${picked.has(o.id) ? 'is-picked' : ''}">
         <td class="check"><input type="checkbox" data-pick="${o.id}" ${picked.has(o.id) ? 'checked' : ''} aria-label="Select ${o.id}"></td>
@@ -231,8 +324,7 @@
         <td class="hide-md">${o.warehouse ? warehouse(o.warehouse).city : 'Download'}</td>
         <td class="hide-md">${o.payment}</td>
         <td class="hide-sm">${statusTag(o.status)}</td>
-        <td class="r num">${money(o.total)}</td></tr>`).join('')}</tbody></table></div>
-      <div class="tools" style="margin-top:12px"><span class="tools-end num">Showing ${rows.length} of ${list.length}</span>${list.length > rows.length ? '<button type="button" class="btn" data-action="more">Show more</button>' : ''}</div>`;
+        <td class="r num">${money(o.total)}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
   function orders() {
@@ -268,7 +360,7 @@
 
   function books() {
     const genres = [['all', 'All subjects'], ...[...new Set(D.BOOKS.map((b) => b.genre))].map((g) => [g, g])];
-    return `${head('Books', `${D.BOOKS.length} titles in the catalogue`, `<button type="button" class="btn btn-primary" data-action="open" data-target="new-book:">${icon('plus')}Add book</button>`)}
+    return `${head('Books', `${D.BOOKS.length} titles in the catalogue`, `${allowed('books.edit') ? '<button type="button" class="btn" data-action="open" data-target="import:">Import CSV</button>' : ''}<button type="button" class="btn" data-action="books-export">Export CSV</button><button type="button" class="btn btn-primary" data-action="open" data-target="new-book:">${icon('plus')}Add book</button>`)}
       <div class="tools">${searchField('books', ui.books.q, 'Search title or author')}${select('books.genre', ui.books.genre, 'Subject', genres)}</div>
       <div id="list">${booksList()}</div>`;
   }
@@ -313,7 +405,7 @@
     const tab = ui.reviews.tab;
     const list = store.reviews.filter((r) => r.state === tab);
     const count = (state) => store.reviews.filter((r) => r.state === state).length;
-    return `${head('Reviews', 'A review shows on the store only after it is approved.')}
+    return `${head('Reviews', 'Reviews from the store are live the moment they are written. Hide one to take it off the store.')}
       ${tabs('reviews', tab, [['pending', 'Waiting', count('pending')], ['approved', 'Approved', count('approved')], ['hidden', 'Hidden', count('hidden')]])}
       <div class="table-wrap"><table><tbody>${list.map((r) => { const b = D.bookById(r.bookId); return `<tr>
         <td><span class="thumb-cell">${thumb(b.id)}<span><span class="cell-main">${esc(b.title)}</span><span class="cell-sub">${esc(r.reviewer)} · ${r.hoursAgo} h ago</span></span></span></td>
@@ -324,12 +416,17 @@
           ${r.state === 'hidden' ? '' : `<button type="button" class="btn" data-action="review" data-id="${r.id}" data-state="hidden">Hide</button>`}</div></td></tr>`; }).join('') || '<tr><td class="empty">Nothing here.</td></tr>'}</tbody></table></div>`;
   }
 
+  /* Uses at the store are counted from its real orders, on top of the sample figure. */
+  const usedCount = (o) => (o.sample ? o.used : (o.code === D.OFFER.code ? o.used : 0) + store.orders.filter((x) => x.source === 'store' && x.coupon === o.code).length);
+
   function offers() {
-    return `${head('Offers', 'Codes customers can type at checkout', `<button type="button" class="btn btn-primary" data-action="open" data-target="new-offer:">${icon('plus')}New code</button>`)}
-      <div class="table-wrap"><table><thead><tr><th>Code</th><th>What it gives</th><th class="r hide-sm">Used</th><th class="hide-sm">Ends</th><th>State</th><th><span class="sr-only">Actions</span></th></tr></thead>
-      <tbody>${store.offers.map((o) => `<tr><td class="cell-main">${esc(o.code)}</td><td>${esc(o.detail)}</td><td class="r num hide-sm">${o.used}</td><td class="hide-sm">${esc(o.ends)}</td>
+    return `${head('Offers', 'Codes you make here work at the store straight away. Sample codes are marked and are not connected.', `<button type="button" class="btn btn-primary" data-action="open" data-target="new-offer:">${icon('plus')}New code</button>`)}
+      <div class="table-wrap"><table><thead><tr><th>Code</th><th>What it gives</th><th class="r hide-sm">Used</th><th class="hide-sm">Ends</th><th>State</th><th class="hide-sm">On website</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>${store.offers.map((o) => `<tr><td class="cell-main">${esc(o.code)}${o.sample ? ' <span class="cell-sub">Sample</span>' : ''}</td><td>${esc(o.detail)}</td><td class="r num hide-sm">${usedCount(o)}</td><td class="hide-sm">${esc(o.ends)}</td>
         <td><span class="status"><span class="dot ${o.active ? 'is-green' : ''}"></span>${o.active ? 'Live' : 'Off'}</span></td>
-        <td class="r"><button type="button" class="link" data-action="offer-toggle" data-code="${esc(o.code)}">${o.active ? 'Turn off' : 'Turn on'}</button></td></tr>`).join('')}</tbody></table></div>`;
+        <td class="hide-sm">${o.sample ? '–' : o.active && o.code === D.OFFER.code ? '<span class="status"><span class="dot is-blue"></span>Shown</span>' : o.active ? `<button type="button" class="link" data-action="offer-show" data-code="${esc(o.code)}">Show</button>` : '–'}</td>
+        <td class="r"><button type="button" class="link" data-action="offer-toggle" data-code="${esc(o.code)}">${o.active ? 'Turn off' : 'Turn on'}</button></td></tr>`).join('')}</tbody></table></div>
+      <p class="hint">The website shows one offer at a time: in the top strip, the welcome pop-up and the cart. If it ends or is turned off, the website goes back to ${esc(D.DEFAULT_OFFER.code)}.</p>`;
   }
 
   /* ---- payments ---- */
@@ -346,15 +443,15 @@
     let rows;
     if (tab === 'cod') rows = all.filter((r) => r.o.payment === 'Cash on delivery' && ['overdue', 'with_courier', 'received'].includes(r.state)).sort((a, b) => ['overdue', 'with_courier', 'received'].indexOf(a.state) - ['overdue', 'with_courier', 'received'].indexOf(b.state));
     else if (tab === 'online') rows = all.filter((r) => r.o.payment !== 'Cash on delivery' && ['due', 'received'].includes(r.state));
-    else rows = store.orders.filter((o) => ['refunded', 'return_received'].includes(o.status) && A.refundDue(o)).map((o) => ({ o, state: o.status === 'refunded' ? 'refunded' : 'refund_due', amount: A.refundDue(o) }));
+    else rows = store.orders.filter((o) => o.status === 'refunded' || A.amountToRefund(o)).map((o) => (o.status === 'refunded'
+      ? { o, state: 'refunded', amount: o.refunded ?? A.refundDue(o) } : { o, state: 'refund_due', amount: A.amountToRefund(o) }))
+      .sort((a, b) => (a.state === 'refunded') - (b.state === 'refunded'));
     if (!rows.length) return '<div class="table-wrap"><p class="empty">Nothing here yet.</p></div>';
-    const shown = rows.slice(0, ui.payments.shown);
     const extra = tab === 'cod' ? '<th class="hide-sm">Courier</th><th class="hide-md">Bank reference</th>' : tab === 'online' ? '<th class="hide-sm">Method</th><th class="r hide-md">Gateway fee</th>' : '<th class="hide-sm">Method</th><th></th>';
     const cells = (r) => (tab === 'cod' ? `<td class="hide-sm">${esc(r.o.shipment ? r.o.shipment.courier : '–')}</td><td class="hide-md num">${r.o.remittance ? esc(r.o.remittance.reference) : '–'}</td>`
       : tab === 'online' ? `<td class="hide-sm">${r.o.payment}</td><td class="r hide-md num">${r.fee ? money(r.fee) : '–'}</td>` : `<td class="hide-sm">${r.o.payment}</td><td></td>`);
     return `<div class="table-wrap"><table><thead><tr><th>Order</th><th class="hide-md">Placed</th>${extra}<th class="hide-sm">State</th><th class="r">Amount</th></tr></thead>
-      <tbody>${shown.map((r) => `<tr data-open="order:${r.o.id}"><td>${orderCell(r.o)}<span class="cell-sub status-sm">${moneyTag(r.state)}</span></td><td class="hide-md num">${day(r.o.placed)}</td>${cells(r)}<td class="hide-sm">${moneyTag(r.state)}</td><td class="r num">${money(r.amount)}</td></tr>`).join('')}</tbody></table></div>
-      <div class="tools" style="margin-top:12px"><span class="tools-end num">Showing ${shown.length} of ${rows.length}</span>${rows.length > shown.length ? '<button type="button" class="btn" data-action="more-payments">Show more</button>' : ''}</div>`;
+      <tbody>${rows.map((r) => `<tr data-open="order:${r.o.id}"><td>${orderCell(r.o)}<span class="cell-sub status-sm">${moneyTag(r.state)}</span></td><td class="hide-md num">${day(r.o.placed)}</td>${cells(r)}<td class="hide-sm">${moneyTag(r.state)}</td><td class="r num">${money(r.amount)}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
   function payments() {
@@ -376,14 +473,14 @@
 
   /* ---- staff ---- */
   function staffPage() {
-    return `${head('Staff', 'Each person sees only what their role needs.', `<button type="button" class="btn btn-primary" data-action="open" data-target="invite:">${icon('plus')}Invite</button>`)}
-      <div class="table-wrap"><table><thead><tr><th>Person</th><th>Role</th><th class="hide-sm">Access</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    return `${head('Staff', 'Each person sees only what their role needs.', `<button type="button" class="btn" data-action="open" data-target="new-role:">New role</button><button type="button" class="btn btn-primary" data-action="open" data-target="invite:">${icon('plus')}Invite</button>`)}
+      <div class="table-wrap"><table class="staff-table"><thead><tr><th>Person</th><th>Role</th><th class="hide-sm">Access</th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody>${store.staff.map((p) => `<tr><td><span class="cell-main">${esc(p.name)}${p.id === me.id ? ' (you)' : ''}</span><span class="cell-sub">${esc(p.email)}</span></td>
           <td><select class="select" data-role="${p.id}" aria-label="Role for ${esc(p.name)}">${Object.entries(A.ROLES).map(([key, r]) => `<option value="${key}" ${key === p.role ? 'selected' : ''}>${r.label}</option>`).join('')}</select></td>
-          <td class="hide-sm"><span class="status"><span class="dot ${p.active ? 'is-green' : ''}"></span>${p.active ? 'Active' : 'Switched off'}</span></td>
-          <td class="r"><button type="button" class="link" data-action="staff-toggle" data-id="${p.id}">${p.active ? 'Switch off' : 'Switch on'}</button></td></tr>`).join('')}</tbody></table></div>
+          <td class="hide-sm"><span class="status"><span class="dot ${p.active ? 'is-green' : ''}"></span>${p.active ? 'Active' : 'Switched off'}</span><span class="cell-sub">Two-step ${p.twoStep ? 'on' : 'off'}</span></td>
+          <td class="r"><button type="button" class="link" data-action="staff-twostep" data-id="${p.id}">${p.twoStep ? 'Two-step off' : 'Two-step on'}</button> <button type="button" class="link" data-action="staff-toggle" data-id="${p.id}">${p.active ? 'Switch off' : 'Switch on'}</button></td></tr>`).join('')}</tbody></table></div>
       <section class="panel" style="margin-top:16px"><div class="panel-head"><h2>What each role can do</h2></div>
-        <table><tbody>${Object.values(A.ROLES).map((r) => `<tr><td class="cell-main">${r.label}</td><td>${r.does}</td></tr>`).join('')}</tbody></table></section>`;
+        <table><tbody>${Object.entries(A.ROLES).map(([key, r]) => `<tr><td class="cell-main">${esc(r.label)}</td><td>${esc(r.does)}</td><td class="r">${r.custom ? `<button type="button" class="link" data-action="role-delete" data-key="${esc(key)}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></section>`;
   }
 
   /* ---- sign in ---- */
@@ -395,6 +492,10 @@
       ? `<form class="form" data-form="signin-email" novalidate><label>Work email<span class="field"><input type="email" name="email" autocomplete="username" required></span></label>
           <p class="error" role="alert"></p><button type="submit" class="btn btn-primary">Send code</button></form>
         <div class="signin-demo"><p>Or look around as one of the sample staff:</p>${store.staff.filter((p) => p.active).map((p) => `<button type="button" class="demo-account" data-action="signin-demo" data-id="${p.id}"><span class="who-mark">${initials(p.name)}</span><span><strong>${esc(p.name)}</strong><small>${A.ROLES[p.role].label}</small></span></button>`).join('')}</div>`
+      : step === 'second'
+        ? `<form class="form" data-form="signin-second" novalidate><p>Two-step sign-in is on for <strong>${esc(pending.email)}</strong>. Enter the code from your authenticator app. In this preview it is <strong class="num">${SECOND_CODE}</strong>.</p>
+          <label>Authenticator code<span class="field"><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></span></label>
+          <p class="error" role="alert"></p><button type="submit" class="btn btn-primary">Sign in</button><button type="button" class="link" data-action="signin-back">Start again</button></form>`
       : `<form class="form" data-form="signin-code" novalidate><p>Enter the code sent to <strong>${esc(pending.email)}</strong>. In this preview it is <strong class="num">${DEMO_CODE}</strong>.</p>
           <label>6-digit code<span class="field"><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></span></label>
           <p class="error" role="alert"></p><button type="submit" class="btn btn-primary">Sign in</button><button type="button" class="link" data-action="signin-back">Use another email</button></form>`;
@@ -408,18 +509,20 @@
 
   function signIn(person) {
     me = person;
+    recordActivity('Signed in', 'Sign in');
     pending = null;
-    sessionStorage.setItem(SESSION_KEY, person.id);
+    remembered.set(person.id);
     gate.hidden = true;
     gate.innerHTML = '';
     $('.app').hidden = false;
-    if (location.hash && location.hash !== '#/overview') location.hash = '#/overview';
+    if (location.hash && location.hash !== `#/${landing()}`) location.hash = `#/${landing()}`;
     else navigate();
   }
 
   function signOut() {
+    recordActivity('Signed out', 'Account menu');
     me = null;
-    sessionStorage.removeItem(SESSION_KEY);
+    remembered.clear();
     [drawer, doc, palette].forEach((d) => { if (d.open) d.close(); });
     $('#main').innerHTML = '';
     $('#sub').innerHTML = '';
@@ -440,6 +543,26 @@
   const textField = (label, name, value, extra = '') => `<label>${label}<span class="field"><input name="${name}" value="${esc(value)}" autocomplete="off" ${extra}></span></label>`;
   const choice = (label, name, value, options) => `<label>${label}<select class="select" name="${name}">${options.map((o) => `<option ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
 
+  const kb = (bytes) => (bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
+  const ebookNote = (id) => { const f = id && P.ebookFile(id); return f ? `${esc(f.name)} · ${kb(f.size)}` : 'No file yet. Customers get a sample text file.'; };
+  const pendingEbooks = new WeakMap();
+
+  function readEbook(input) {
+    const file = input.files[0];
+    const form = input.form;
+    const errors = P.ebookErrors(file);
+    if (errors.length) { $('.error', form).textContent = errors.join('. '); input.value = ''; return; }
+    const reader = new FileReader();
+    reader.onerror = () => { $('.error', form).textContent = 'That file could not be read'; input.value = ''; };
+    reader.onload = () => {
+      const mime = /\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/epub+zip';
+      pendingEbooks.set(form, { name: file.name, mime, size: file.size, data: `data:${mime};base64,${String(reader.result).split(',')[1]}` });
+      $('.error', form).textContent = '';
+      $('#ebook-name', form).textContent = `${file.name} · ${kb(file.size)}, saved with the book`;
+    };
+    reader.readAsDataURL(file);
+  }
+
   function editor(existing) {
     const b = existing || emptyBook();
     const src = existing ? coverSrc(b.id) : '';
@@ -457,12 +580,17 @@
         <div class="section form"><label>Description<textarea name="blurb" rows="4" maxlength="1200">${esc(b.blurb)}</textarea></label></div>
         <div class="section form"><h3>Price in rupees</h3><div class="form-row three">${Object.keys(D.FORMATS).map((f) => textField(D.FORMATS[f].label, f, b.prices[f] || '', 'inputmode="numeric" placeholder="Not sold"')).join('')}</div>
           ${stock.length && existing ? `<dl class="kv">${stock.map(([f, copies]) => `<dt>${D.FORMATS[f].label} stock</dt><dd class="num">${D.WAREHOUSES.map((w, i) => `${w.city.replace(' NCR', '')} ${copies[i]}`).join(' · ')}</dd>`).join('')}</dl>` : ''}</div>
+        <div class="section form"><h3>E-book file</h3>
+          <div class="ebook-pick"><span class="ebook-name" id="ebook-name">${ebookNote(b.id)}</span>
+            <label class="btn">Choose EPUB or PDF<input type="file" name="ebookfile" accept=".epub,.pdf,application/epub+zip,application/pdf" class="sr-only"></label>
+            ${existing && P.ebookFile(b.id) ? `<button type="button" class="btn" data-action="ebook-remove" data-id="${b.id}">Remove file</button>` : ''}</div>
+          <p class="hint">Customers who buy the e-book download this file from their library. Up to 2 MB in this preview.</p></div>
         <div class="section form"><h3>Identifiers</h3><div class="form-row">${textField('ISBN-13', 'isbn', b.isbn || '', 'placeholder="978…" maxlength="17"')}${textField('HSN code', 'hsn', b.hsn || A.hsnFor(b.genre), 'inputmode="numeric" maxlength="8"')}</div></div>
         <div class="section form"><label>Free pages<textarea name="sample" rows="5" placeholder="Paste the opening pages readers may see before buying">${esc(b.sample || '')}</textarea></label></div>
         <div class="section form"><h3>Visibility</h3><div class="actions">
           <label class="check-line"><input type="radio" name="status" value="draft" ${b.status === 'draft' ? 'checked' : ''}> Draft, hidden from the store</label>
           <label class="check-line"><input type="radio" name="status" value="live" ${b.status === 'draft' ? '' : 'checked'}> Live</label></div></div>
-      </form>`, '<button type="button" class="btn" data-action="close">Discard</button><button type="submit" class="btn btn-primary" form="book-form">Save book</button>', true);
+      </form>`, `<span class="foot-start"><button type="button" class="btn" data-action="book-preview" form="book-form">${icon('eye')}Preview on store</button></span><button type="button" class="btn" data-action="close">Discard</button><button type="submit" class="btn btn-primary" form="book-form">Save book</button>`, true);
   }
 
   function authorEditor(existing) {
@@ -521,15 +649,16 @@
 
       let back = '';
       if (o.status === 'return_requested') {
-        back = `<div class="section"><h3>Return request</h3><dl class="kv"><dt>Reason</dt><dd>${esc(o.return.reason)}</dd></dl></div>
+        back = `<div class="section"><h3>Return request</h3><dl class="kv"><dt>Reason</dt><dd>${esc(o.return.reason)}</dd><dt>Coming back</dt><dd>${esc(returnedNames(o))}</dd></dl></div>
           ${allowed('orders.manage') ? `<form class="section form" data-form="reject" data-id="${o.id}" novalidate><label>Reply, if you are rejecting it<span class="field"><input name="reason" autocomplete="off" maxlength="160"></span></label>
           <p class="error" role="alert"></p><div class="actions"><button type="submit" class="btn btn-danger">Reject return</button>${button('return-approve', 'Approve return', 'btn-primary')}</div></form>` : ''}`;
       } else if (o.status === 'return_approved' || o.status === 'rto') {
         back = `<div class="section form"><h3>${o.status === 'rto' ? 'Delivery failed, parcel on its way back' : 'Waiting for the parcel'}</h3>
           ${allowed('orders.fulfil') ? `<label class="check-line"><input type="checkbox" id="restock" checked> Put the copies back into ${warehouse(o.warehouse).city} stock</label>
-          <div>${button('return-receive', 'Parcel received', 'btn-primary')}</div>` : '<p>The warehouse marks it received.</p>'}</div>`;
-      } else if (o.status === 'return_received') {
-        const due = A.refundDue(o);
+          <div>${button('return-receive', 'Parcel received', 'btn-primary')}</div>` : '<p>The warehouse marks it received.</p>'}
+          ${o.status === 'return_approved' && allowed('orders.manage') ? `<div>${button('return-close', 'Close without a parcel')}</div>` : ''}</div>`;
+      } else if (o.status === 'return_received' || (o.status === 'cancelled' && o.refundOwed)) {
+        const due = o.status === 'cancelled' ? o.refundOwed : A.refundDue(o);
         back = `<div class="section form"><h3>${due ? 'Refund' : 'Nothing to refund'}</h3><p>${due ? `${money(due)} to the original ${esc(o.payment)} payment.` : 'Cash on delivery was never collected.'}</p>
           <div>${button('order-refund', due ? `Refund ${money(due)}` : 'Close order', 'btn-primary')}</div></div>`;
       } else if (o.return && o.return.rejected) {
@@ -537,7 +666,7 @@
       }
 
       const foot = [
-        `<span class="foot-start">${button('doc-invoice', 'Invoice')}${printed ? button('doc-slip', 'Packing slip') : ''}</span>`,
+        `<span class="foot-start">${billable(o) ? button('doc-invoice', 'Invoice') : ''}${o.status === 'refunded' && allowed('orders.refund') ? button('doc-credit', 'Credit note') : ''}${packable(o) ? button('doc-slip', 'Packing slip') : ''}</span>`,
         A.CANCELLABLE.includes(o.status) ? button('order-cancel', 'Cancel order', 'btn-danger') : '',
         o.status === 'shipped' && printed ? button('order-rto', 'Came back') : '',
         next && next !== 'shipped' ? button('order-next', `Mark ${next}`, 'btn-primary') : '',
@@ -575,9 +704,18 @@
     'new-book'() {
       editor(null);
     },
+    profile() {
+      const pages = PAGES.filter(([id]) => allowed(PAGE_PERMS[id])).map(([, label]) => label);
+      showDrawer('Your profile', `<form class="section form" data-form="profile" novalidate>${textField('Name', 'name', me.name, 'maxlength="60"')}
+          <p class="error" role="alert"></p><div><button type="submit" class="btn btn-primary">Save name</button></div></form>
+        <div class="section"><dl class="kv"><dt>Email</dt><dd>${esc(me.email)}</dd><dt>Role</dt><dd>${A.ROLES[me.role].label}<span class="cell-sub">${A.ROLES[me.role].does}</span></dd>
+          <dt>You can open</dt><dd>${pages.join(', ')}</dd></dl>
+          <p class="hint">Your email and role are changed by an owner, under Staff.</p></div>`);
+    },
     invite() {
       showDrawer('Invite someone', `<form class="section form" data-form="invite" novalidate>${textField('Name', 'name', '')}${textField('Work email', 'email', '', 'type="email"')}
         <label>Role<select class="select" name="role">${Object.entries(A.ROLES).filter(([k]) => k !== 'owner').map(([k, r]) => `<option value="${k}">${r.label}: ${r.does}</option>`).join('')}</select></label>
+        <label>Which author, for the Author role<select class="select" name="authorId">${D.AUTHORS.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>
         <p class="error" role="alert"></p><div><button type="submit" class="btn btn-primary">Add to team</button></div></form>`);
     },
     remit(courier) {
@@ -590,43 +728,140 @@
         <div class="form-row">${textField('Amount received, ₹', 'amount', '', 'inputmode="numeric"')}${textField('Bank reference (UTR)', 'reference', '', 'maxlength="30"')}</div>
         <p class="error" role="alert"></p><div><button type="submit" class="btn btn-primary">Record payment</button></div></form>`);
     },
+    'new-role'() {
+      showDrawer('New role', `<form class="section form" data-form="role" novalidate>${textField('Role name', 'label', '', 'maxlength="30" placeholder="Warehouse lead"')}
+        <fieldset class="perm-list"><legend>What this role can do</legend>${A.PERMISSION_LABELS.map(([id, text]) => `<label class="check-line"><input type="checkbox" name="permission" value="${id}"> ${esc(text)}</label>`).join('')}</fieldset>
+        <p class="hint">Staff, settings and the activity history stay with the owner and cannot be given to a role.</p>
+        <p class="error" role="alert"></p><div><button type="submit" class="btn btn-primary">Create role</button></div></form>`);
+    },
+    backup() {
+      showDrawer('Backup and restore', `<div class="section form"><h3>Back up</h3><p>One file with everything this dashboard and the store keep in this browser: orders, books, settings, offers, messages, e-book files and roles.</p>
+        <div><button type="button" class="btn btn-primary" data-action="backup-download">Download a backup</button></div></div>
+        <div class="section form"><h3>Restore</h3><p>Replace what is here with a backup file. Anything made since the backup will be lost.</p>
+          <div class="ebook-pick"><label class="btn">Choose a backup file<input type="file" id="restore-file" accept=".json,application/json" class="sr-only"></label><span class="ebook-name" id="restore-name">No file chosen</span></div>
+          <p class="error" role="alert" id="restore-error"></p><div id="restore-result"></div></div>`);
+    },
+    import() {
+      showDrawer('Import books', `<div class="section form"><p>Add or update many books from a spreadsheet. Nothing changes until you have seen what the file would do.</p>
+        <p class="hint">Columns: title, author, subject, pages, year, isbn, hsn, hardcover, paperback, ebook. Rows that match an existing title or ISBN update that book; all others are added as drafts. Authors must already exist. Export the catalogue to see the layout.</p>
+        <div class="ebook-pick"><label class="btn">Choose a CSV file<input type="file" id="import-file" accept=".csv,text/csv" class="sr-only"></label><span class="ebook-name" id="import-name">No file chosen</span></div>
+        <p class="error" role="alert" id="import-error"></p></div><div id="import-result"></div>`);
+    },
     'new-offer'() {
       showDrawer('New discount code', `<form class="section form" data-form="offer" novalidate><label>Code<span class="field"><input name="code" autocomplete="off" placeholder="DIWALI20"></span></label>
-        <label>Percent off<span class="field"><input inputmode="numeric" name="percent" value="10"></span></label><label>Ends on<span class="field"><input type="date" name="ends"></span></label>
+        <div class="form-row"><label>What it gives<select class="select" name="kind"><option value="percent">Percent off</option><option value="amount">Rupees off</option><option value="delivery">Free delivery</option></select></label>
+          <label>Percent or rupees<span class="field"><input inputmode="numeric" name="value" value="10"></span></label></div>
+        <div class="form-row"><label>Minimum order, ₹<span class="field"><input inputmode="numeric" name="minOrder" value="0"></span></label>
+          <label>Only for one subject<select class="select" name="subject"><option value="">Any book</option>${[...new Set(D.BOOKS.map((b) => b.genre))].map((g) => `<option>${esc(g)}</option>`).join('')}</select></label></div>
+        <label>Ends on<span class="field"><input type="date" name="ends"></span></label>
+        <label class="check-line"><input type="checkbox" name="promote" checked> Show this offer on the website, in the top strip, the welcome pop-up and the cart</label>
         <p class="error" role="alert"></p><div><button type="submit" class="btn btn-primary">Create code</button></div></form>`);
     },
   };
+  /* ---- bulk import and export of books ---- */
+  const downloadFile = (name, text, type) => {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    Object.assign(document.createElement('a'), { href: url, download: name }).click();
+    URL.revokeObjectURL(url);
+  };
+  let importPlan = null;
+  let pendingRestore = null;
+
+  function previewRestore(input) {
+    const file = input.files[0];
+    const fail = (message) => { $('#restore-error').textContent = message; $('#restore-result').innerHTML = ''; pendingRestore = null; };
+    $('#restore-error').textContent = '';
+    if (file.size > 6 * 1024 * 1024) { fail('That file is too large to be a backup'); return; }
+    const reader = new FileReader();
+    reader.onerror = () => fail('That file could not be read');
+    reader.onload = () => {
+      try {
+        /* A dry run: checked in full, nothing written. */
+        const summary = P.restoreBackup({ setItem() {}, removeItem() {} }, reader.result);
+        pendingRestore = reader.result;
+        $('#restore-name').textContent = file.name;
+        $('#restore-result').innerHTML = `<dl class="kv"><dt>Made</dt><dd>${esc(new Date(summary.at).toLocaleString('en-IN'))}</dd><dt>Holds</dt><dd>${plural(summary.keys, 'group')} of saved data</dd></dl>
+          <div><button type="button" class="btn btn-danger" data-action="restore-apply">Replace everything with this backup</button></div>`;
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        fail(error.message);
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function previewImport(input) {
+    const file = input.files[0];
+    const fail = (message) => { $('#import-error').textContent = message; $('#import-result').innerHTML = ''; importPlan = null; };
+    $('#import-error').textContent = '';
+    if (file.size > 512 * 1024) { fail('Keep the file under 500 KB'); return; }
+    const reader = new FileReader();
+    reader.onerror = () => fail('That file could not be read');
+    reader.onload = () => {
+      try {
+        const rows = window.IFBusiness.parseCsv(reader.result);
+        if (rows.length > 500) throw new RangeError('Import up to 500 books at a time');
+        importPlan = window.IFBusiness.planImport(rows, D.BOOKS, D.AUTHORS, A.bookErrors);
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        fail(error.message);
+        return;
+      }
+      $('#import-name').textContent = file.name;
+      const { create, update, unchanged, rejected } = importPlan;
+      $('#import-result').innerHTML = `<div class="section"><dl class="kv"><dt>New books</dt><dd class="num">${create.length}, added as drafts</dd><dt>Updated</dt><dd class="num">${update.length}</dd><dt>Already the same</dt><dd class="num">${unchanged}</dd><dt>Cannot be used</dt><dd class="num">${rejected.length}</dd></dl></div>
+        ${rejected.length ? `<div class="section"><h3>Problems</h3>${rejected.slice(0, 10).map((r) => `<div class="line-item"><span><span class="cell-main">Line ${r.line}: ${esc(r.row.title || 'No title')}</span><span class="cell-sub">${esc(r.problems.join('. '))}</span></span></div>`).join('')}${rejected.length > 10 ? `<p class="hint">and ${rejected.length - 10} more</p>` : ''}</div>` : ''}
+        ${create.length + update.length ? `<div class="section"><button type="button" class="btn btn-primary" data-action="import-apply">Apply ${plural(create.length + update.length, 'change')}</button></div>` : ''}`;
+    };
+    reader.readAsText(file);
+  }
+
   const openTarget = (target) => {
     const at = target.indexOf(':');
     const kind = target.slice(0, at);
     if (drawers[kind] && allowed(DRAWER_PERMS[kind])) drawers[kind](target.slice(at + 1));
   };
 
+  /* What the book form describes, without saving it. Preview and Save both start here. */
+  function readBook(form) {
+    const existing = D.bookById(form.dataset.id);
+    const field = (name) => form.elements[name].value.trim();
+    const prices = {};
+    for (const format of Object.keys(D.FORMATS)) if (field(format)) prices[format] = Number(field(format));
+    const book = {
+      title: field('title'), author: field('author'), genre: field('genre'), pages: Number(field('pages')), year: Number(field('year')),
+      blurb: field('blurb'), isbn: field('isbn'), hsn: field('hsn'), sample: field('sample'), prices,
+      status: form.elements.status.value,
+      cover: form.dataset.cover || (existing ? coverSrc(existing.id) : ''),
+    };
+    /* Catalogue covers stay as files; only a new upload is kept on the record. */
+    const cover = form.dataset.cover || (existing ? existing.cover : undefined);
+    const stock = existing ? { ...existing.stock } : {};
+    for (const format of Object.keys(prices)) if (format !== 'ebook' && !stock[format]) stock[format] = D.WAREHOUSES.map(() => 0);
+    const record = { ...(existing || { id: slug(book.title), seed: 0 }), ...book, cover, stock };
+    if (!record.cover) delete record.cover;
+    return { existing, book, record };
+  }
+
+  const publishOffer = (o) => P.save('offers', { id: o.code, code: o.code, kind: o.kind || 'percent', rate: o.rate, amount: o.amount || 0, minOrder: o.minOrder || 0, subject: o.subject || '', active: o.active, endsOn: o.endsOn || '', promote: Boolean(o.promote) });
+  /* The website advertises one offer at a time. */
+  function showOnWebsite(code) {
+    store.offers.filter((o) => !o.sample).forEach((o) => { o.promote = o.code === code; publishOffer(o); });
+    P.applyAdmin(D);
+  }
+
   const forms = {
     book(form) {
-      const existing = D.bookById(form.dataset.id);
-      const field = (name) => form.elements[name].value.trim();
-      const prices = {};
-      for (const format of Object.keys(D.FORMATS)) if (field(format)) prices[format] = Number(field(format));
-      const book = {
-        title: field('title'), author: field('author'), genre: field('genre'), pages: Number(field('pages')), year: Number(field('year')),
-        blurb: field('blurb'), isbn: field('isbn'), hsn: field('hsn'), sample: field('sample'), prices,
-        status: form.elements.status.value,
-        cover: form.dataset.cover || (existing ? coverSrc(existing.id) : ''),
-      };
+      const { existing, book, record } = readBook(form);
       const errors = [...A.bookErrors(book), ...P.liveBlockers(book, D.AUTHORS)];
       if (book.status === 'live') {
         const missing = A.missingToPublish(book);
         if (missing.length) errors.push(`Add a ${missing.join(' and a ')} before making it live, or save it as a draft`);
       }
       if (errors.length) throw new RangeError(errors.join('. '));
-      /* Catalogue covers stay as files; only a new upload is kept on the record. */
-      if (!form.dataset.cover) book.cover = existing ? existing.cover : undefined;
-      const stock = existing ? existing.stock : {};
-      for (const format of Object.keys(prices)) if (format !== 'ebook' && !stock[format]) stock[format] = D.WAREHOUSES.map(() => 0);
-      const record = { ...(existing || { id: slug(book.title), seed: 0 }), ...book, stock };
-      if (!record.cover) delete record.cover;
       P.save('books', record);
+      const ebook = pendingEbooks.get(form);
+      if (ebook) { P.saveEbook(record.id, ebook); pendingEbooks.delete(form); }
       if (existing) Object.assign(existing, record);
       else D.BOOKS.push(record);
       return savedNote(record.status);
@@ -651,15 +886,25 @@
       return savedNote(author.status);
     },
     ship(form) {
-      A.ship(store.orders.find((o) => o.id === form.dataset.id), { courier: form.elements.courier.value, tracking: form.elements.tracking.value });
+      A.ship(store.orders.find((o) => o.id === form.dataset.id), { courier: form.elements.courier.value, tracking: form.elements.tracking.value }, D.BOOKS, D.WAREHOUSES);
       return 'Marked shipped';
     },
     reject(form) {
       A.rejectReturn(store.orders.find((o) => o.id === form.dataset.id), form.elements.reason.value);
       return 'Return rejected';
     },
+    profile(form) {
+      A.rename(store.staff, me.id, form.elements.name.value);
+      return 'Your name is updated';
+    },
+    role(form) {
+      const role = A.defineRole({ label: form.elements.label.value, permissions: [...form.querySelectorAll('input[name=permission]:checked')].map((i) => i.value) });
+      saveRoles();
+      return `${role.label} role created`;
+    },
     invite(form) {
-      const person = A.invite(store.staff, { name: form.elements.name.value, email: form.elements.email.value, role: form.elements.role.value });
+      const role = form.elements.role.value;
+      const person = A.invite(store.staff, { name: form.elements.name.value, email: form.elements.email.value, role, authorId: role === 'author' ? form.elements.authorId.value : '' });
       return `${person.name} added`;
     },
     remit(form) {
@@ -678,6 +923,12 @@
     },
     'signin-code'(form) {
       if (form.elements.code.value.trim() !== DEMO_CODE) throw new RangeError('That code is not right');
+      if (pending.twoStep) { showGate('second'); return ''; }
+      signIn(pending);
+      return '';
+    },
+    'signin-second'(form) {
+      if (form.elements.code.value.trim() !== SECOND_CODE) throw new RangeError('That code is not right');
       signIn(pending);
       return '';
     },
@@ -688,20 +939,48 @@
     },
     offer(form) {
       const code = form.elements.code.value.trim().toUpperCase();
-      const percent = Number(form.elements.percent.value);
-      if (!/^[A-Z0-9]{4,16}$/.test(code)) throw new RangeError('Use 4 to 16 letters or numbers');
+      const kind = form.elements.kind.value;
+      const value = Number(form.elements.value.value);
+      const minOrder = Number(form.elements.minOrder.value || 0);
+      const subject = form.elements.subject.value;
+      const errors = window.IFBusiness.offerErrors({ code, kind, value: kind === 'delivery' ? 0 : value, minOrder, subject });
+      if (errors.length) throw new RangeError(errors.join('. '));
       if (store.offers.some((o) => o.code === code)) throw new RangeError('That code already exists');
-      if (!Number.isInteger(percent) || percent < 1 || percent > 90) throw new RangeError('Percent off must be from 1 to 90');
-      const ends = form.elements.ends.value ? day(form.elements.ends.value) : 'No end date';
-      store.offers.unshift({ code, detail: `${percent}% off`, used: 0, ends, active: true });
-      return `${code} is live`;
+      const endsOn = form.elements.ends.value;
+      if (endsOn && new Date(`${endsOn}T23:59`) < D.TODAY) throw new RangeError('The end date is in the past');
+      const ends = endsOn ? day(endsOn) : 'No end date';
+      const terms = { kind, rate: kind === 'percent' ? value / 100 : 0, amount: kind === 'amount' ? value : 0, minOrder, subject };
+      const offer = { code, ...terms, detail: P.describeOffer(terms).detail, used: 0, ends, active: true, endsOn, promote: false };
+      publishOffer(offer);
+      store.offers.unshift(offer);
+      if (form.elements.promote.checked) showOnWebsite(code);
+      return form.elements.promote.checked ? `${code} is live, and shown on the website` : `${code} is live at the store`;
     },
   };
 
   /* ---- invoice and packing slip ---- */
+  const billable = (o) => !['pending_payment', 'cancelled'].includes(o.status) && !o.voided;
+  const packable = (o) => Boolean(o.warehouse) && ['paid', 'packed'].includes(o.status);
+
   const doc = $('#doc');
   const paise = (value) => `₹${value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const address = (o) => `${esc(o.customer)}<br>${esc(o.street)}<br>${esc(o.city)}, ${esc(o.state)} ${o.pincode}`;
+
+  /* The titles a customer has asked to send back, so staff know exactly what to expect. */
+  const returnedNames = (o) => A.returnedLines(o).map((l) => `${(D.bookById(l.bookId) || { title: l.bookId }).title} (${D.FORMATS[l.format].label}${l.qty > 1 ? ` × ${l.qty}` : ''})`).join(', ');
+
+  function creditSheet(o) {
+    const note = A.creditNote(D, o);
+    const taxRows = note.intraState ? [['CGST', note.cgst], ['SGST', note.sgst]] : [['IGST', note.igst]];
+    return `<article class="sheet">
+      <header class="sheet-top"><div><h2>Credit note</h2><p class="num">${note.number}<br>Corrects invoice ${note.invoiceNumber}<br>Order ${o.id}</p></div>
+        <div class="sheet-seller"><strong>${esc(note.seller.name)}</strong><br>${esc(store.business.settings.address || note.seller.address)}<br>${esc(store.business.settings.gstin || note.seller.gstin)}</div></header>
+      <div class="sheet-parties"><div><h3>Credited to</h3><p>${address(o)}</p></div><div><h3>Place of supply</h3><p>${esc(note.to)}<br>${note.partial ? 'Part of the order was returned' : 'The whole order was returned'}</p></div></div>
+      <table><thead><tr><th>Item returned</th><th>HSN</th><th class="r">Qty</th><th class="r">Taxable</th><th class="r">GST</th><th class="r">Amount</th></tr></thead>
+        <tbody>${note.lines.map((l) => `<tr><td>${esc(l.title)}<br><small>${D.FORMATS[l.format].label}</small></td><td>${l.hsn}</td><td class="r">${l.qty}</td><td class="r">${paise(l.taxable)}</td><td class="r">${paise(l.tax)}</td><td class="r">${paise(l.amount)}</td></tr>`).join('')}</tbody></table>
+      <dl class="sheet-sum num">${taxRows.map(([name, value]) => `<dt>${name} reversed</dt><dd>${paise(value)}</dd>`).join('')}${note.shipping ? `<dt>Delivery charge returned</dt><dd>${paise(note.shipping)}</dd>` : ''}<dt class="grand">Total credited</dt><dd class="grand">${paise(note.total)}</dd></dl>
+      <p class="sheet-note">Tax rates and HSN codes to be confirmed by your accountant before use.</p></article>`;
+  }
 
   function invoiceSheet(o) {
     const bill = A.invoice(D, o);
@@ -751,9 +1030,10 @@
       ['Pages', PAGES.filter(([id, label]) => allowed(PAGE_PERMS[id]) && (!q || match(label))).map(([id, label]) => ({ go: `page:${id}`, label, note: '' }))],
       ['Books', q && allowed('books.edit') ? D.BOOKS.filter((b) => match(`${b.title} ${b.author}`)).slice(0, 5).map((b) => ({ go: `book:${b.id}`, label: b.title, note: b.author })) : []],
       ['Orders', q && allowed('orders.view') ? store.orders.filter((o) => match(`${o.id} ${o.customer}`)).slice(0, 5).map((o) => ({ go: `order:${o.id}`, label: `${o.id} ${o.customer}`, note: money(o.total) })) : []],
+      ...EXTRA_SEARCH.map((find) => find(q, match)),
     ].filter(([, items]) => items.length);
     let i = -1;
-    return groups.map(([title, items]) => `<h3>${title}</h3>${items.map((item) => { i += 1; return `<button type="button" role="option" class="palette-item" data-action="go" data-go="${item.go}" aria-selected="${i === paletteAt}">${esc(item.label)}<small>${esc(item.note)}</small></button>`; }).join('')}`).join('')
+    return groups.map(([title, items]) => `<h3>${title}</h3>${items.map((item) => { i += 1; return `<button type="button" role="option" class="palette-item" data-action="go" data-go="${esc(item.go)}" aria-selected="${i === paletteAt}">${esc(item.label)}<small>${esc(item.note)}</small></button>`; }).join('')}`).join('')
       || '<p class="empty">Nothing matches that.</p>';
   }
 
@@ -783,12 +1063,12 @@
   ];
   const route = () => {
     const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?');
-    return { page: PAGE_VIEWS[path] && allowed(PAGE_PERMS[path]) ? path : 'overview', params: new URLSearchParams(query) };
+    return { page: PAGE_VIEWS[path] && allowed(PAGE_PERMS[path]) ? path : landing(), params: new URLSearchParams(query) };
   };
 
   function renderNav() {
     const { page } = route();
-    const counts = { orders: countBy('paid'), reviews: pendingReviews() };
+    const counts = { orders: countBy('paid'), reviews: pendingReviews(), inbox: store.messages.filter((m) => m.status === 'new').length };
     $('#nav').innerHTML = NAV.map(([group, links]) => [group, links.filter(([id]) => allowed(PAGE_PERMS[id]))]).filter(([, links]) => links.length).map(([group, links]) => `<div class="side-group">${group ? `<h2>${group}</h2>` : ''}${links.map(([id, label, glyph]) => `
       <a class="side-link" href="#/${id}" ${id === page ? 'aria-current="page"' : ''}>${icon(glyph)}<span class="side-label">${label}</span>${counts[id] ? `<span class="side-count num">${counts[id]}</span>` : ''}</a>`).join('')}</div>`).join('');
     applySide();
@@ -799,6 +1079,7 @@
     const label = PAGES.find(([id]) => id === page)[1];
     $('.who-mark', $('.who')).textContent = initials(me.name);
     $('.who-name').innerHTML = `${esc(me.name)}<small>${A.ROLES[me.role].label}</small>`;
+    renderAccount();
     subnav = null;
     $('#main').innerHTML = PAGE_VIEWS[page]();
     renderSub(label);
@@ -818,14 +1099,17 @@
     /* A restored session arrives with the shell still hidden. */
     gate.hidden = true;
     $('.app').hidden = false;
+    pullLive();
     const { page, params } = route();
     closeNav();
+    closeAccount();
     if (drawer.open) drawer.close();
     if (page === 'orders') {
-      Object.assign(ui.orders, { tab: params.get('tab') || 'all', warehouse: params.get('warehouse') || 'all', q: '', shown: 25 });
+      Object.assign(ui.orders, { tab: params.get('tab') || 'all', warehouse: params.get('warehouse') || 'all', q: '' });
       ui.orders.picked.clear();
     }
-    if (page === 'inventory') ui.stock.lowOnly = params.has('low');
+    if (page === 'inventory') { ui.stock.lowOnly = params.has('low'); ui.stock.format = params.get('format') === 'hardcover' ? 'hardcover' : 'paperback'; }
+    if (page === 'payments' && params.get('tab') === 'refunds') ui.payments.tab = 'refunds';
     render();
     window.scrollTo(0, 0);
     if (params.get('open')) openTarget(`order:${params.get('open')}`);
@@ -844,7 +1128,20 @@
   }
 
   let toastTimer = 0;
+  /* ---- activity history: who did what, kept in this browser for the owner ---- */
+  const ACTIVITY_KEY = 'if-admin-activity';
+  store.activity = (() => { try { return JSON.parse(localStorage.getItem(ACTIVITY_KEY)) || []; } catch { return []; } })();
+  /* The drawer's title (an order, a book) when one is open, otherwise the page. */
+  const whereNow = () => (drawer.open ? ($('.drawer-head h2, h2', drawer) || {}).textContent || '' : (PAGES.find(([id]) => id === route().page) || ['', ''])[1]);
+  function recordActivity(what, where) {
+    if (!me || !what) return;
+    window.IFBusiness.logActivity(store.activity, { who: me.name, what, where });
+    try { localStorage.setItem(ACTIVITY_KEY, JSON.stringify(store.activity)); } catch { /* full storage: the history still shows for this visit */ }
+  }
+  let toasts = 0;
+
   function toast(message) {
+    toasts += 1;
     const el = $('#toast');
     el.textContent = message;
     el.classList.add('show');
@@ -858,6 +1155,40 @@
     drawers.order(id);
     toast(message);
   }
+
+  /* ---- preview on the store ---- */
+  const previewDialog = $('#preview');
+  let previewDevice = 'desktop';
+
+  function setPreviewDevice(device) {
+    previewDevice = device;
+    previewDialog.dataset.device = device;
+    previewDialog.querySelectorAll('[data-device]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.device === device)));
+  }
+
+  function openBookPreview(form) {
+    const error = $('.editor-error', form);
+    error.textContent = '';
+    try {
+      const { book, record } = readBook(form);
+      /* Everything a customer would need to see the page; the rest can be filled in later. */
+      const errors = A.bookErrors(book);
+      if (errors.length) throw new RangeError(errors.join('. '));
+      sessionStorage.setItem(P.PREVIEW_KEY, JSON.stringify(record));
+      previewDialog.innerHTML = `<header class="preview-bar"><div><strong>${esc(record.title)}</strong><small>How it will look on the store. Nothing is saved or shown to customers.</small></div>
+          <div class="preview-devices" role="group" aria-label="Screen size"><button type="button" class="btn" data-action="preview-device" data-device="desktop">${icon('panel')}Computer</button><button type="button" class="btn" data-action="preview-device" data-device="phone">${icon('phone')}Phone</button></div>
+          <button type="button" class="icon-btn" data-action="preview-close" aria-label="Close preview">${icon('close')}</button></header>
+        <div class="preview-stage"><iframe class="preview-frame" title="Store page for ${esc(record.title)}" src="../index.html?preview=1&amp;t=${Date.now()}#/book/${encodeURIComponent(record.id)}"></iframe></div>`;
+      setPreviewDevice(previewDevice);
+      if (!previewDialog.open) previewDialog.showModal();
+    } catch (failure) {
+      if (!(failure instanceof RangeError)) throw failure;
+      error.textContent = failure.message;
+      error.scrollIntoView({ block: 'nearest' });
+    }
+  }
+  /* The unsaved copy never outlives the dialog it was made for. */
+  previewDialog.addEventListener('close', () => { sessionStorage.removeItem(P.PREVIEW_KEY); previewDialog.innerHTML = ''; });
 
   function exportCsv() {
     const cell = (value) => {
@@ -879,10 +1210,10 @@
     'close-nav': closeNav,
     'toggle-side': toggleSide,
     close: () => drawer.close(),
+    account: () => (accountMenu.hidden ? openAccount() : closeAccount()),
     signout: signOut,
     'signin-demo': (el) => signIn(store.staff.find((p) => p.id === el.dataset.id && p.active)),
     'signin-back': () => showGate(),
-    'more-payments': () => { ui.payments.shown += 25; renderList(); },
     'staff-toggle': (el) => {
       const person = store.staff.find((p) => p.id === el.dataset.id);
       try {
@@ -896,24 +1227,63 @@
       render();
     },
     'doc-close': () => doc.close(),
+    'book-preview': (el) => openBookPreview(el.form || $('#book-form')),
+    'preview-close': () => $('#preview').close(),
+    'offer-show': (el) => { showOnWebsite(el.dataset.code); render(); toast(`${el.dataset.code} is now shown on the website`); },
+    'books-export': () => downloadFile('inked-feather-books.csv', window.IFBusiness.booksCsv(D.BOOKS), 'text/csv'),
+    'import-apply': () => {
+      if (!importPlan) return;
+      const { create, update } = importPlan;
+      create.forEach((book) => {
+        const stock = {};
+        Object.keys(book.prices).filter((f) => f !== 'ebook').forEach((f) => { stock[f] = D.WAREHOUSES.map(() => 0); });
+        const record = { ...book, stock };
+        P.save('books', record);
+        D.BOOKS.push(record);
+      });
+      update.forEach(({ book }) => {
+        const existing = D.bookById(book.id);
+        P.save('books', book);
+        Object.assign(existing, book);
+      });
+      importPlan = null;
+      drawer.close();
+      render();
+      toast(`${plural(create.length, 'book')} added, ${update.length} updated`);
+    },
+    'staff-twostep': (el) => {
+      const person = A.setTwoStep(store.staff, el.dataset.id, !store.staff.find((p) => p.id === el.dataset.id).twoStep);
+      render();
+      toast(`Two-step sign-in is ${person.twoStep ? 'on' : 'off'} for ${person.name}`);
+    },
+    'role-delete': (el) => { A.removeRole(store.staff, el.dataset.key); saveRoles(); render(); toast('Role removed'); },
+    'backup-download': () => downloadFile(`inked-feather-backup-${D.TODAY.getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}.json`, JSON.stringify(P.makeBackup()), 'application/json'),
+    'restore-apply': () => {
+      if (!pendingRestore) return;
+      P.restoreBackup(localStorage, pendingRestore);
+      pendingRestore = null;
+      location.reload();
+    },
+    'ebook-remove': (el) => { P.removeEbook(el.dataset.id); drawers.book(el.dataset.id); toast('E-book file removed'); },
+    'preview-device': (el) => setPreviewDevice(el.dataset.device),
     print,
+    'doc-credit': (el) => { const o = store.orders.find((x) => x.id === el.dataset.id); showDoc('Credit note', creditSheet(o)); },
     'doc-invoice': (el) => { const o = store.orders.find((x) => x.id === el.dataset.id); showDoc('Invoice', invoiceSheet(o)); },
     'doc-slip': (el) => { const o = store.orders.find((x) => x.id === el.dataset.id); showDoc('Packing slip', slipSheet(o)); },
     'bulk-slips': () => {
-      const list = store.orders.filter((o) => ui.orders.picked.has(o.id) && o.warehouse);
-      if (!list.length) { toast('E-book orders have nothing to pack'); return; }
+      const list = store.orders.filter((o) => ui.orders.picked.has(o.id) && packable(o));
+      if (!list.length) { toast('None of those orders is waiting to be packed or shipped'); return; }
       showDoc(`${plural(list.length, 'packing slip')}`, list.map(slipSheet).join(''));
     },
     open: (el) => openTarget(el.dataset.target),
     go: (el) => go(el.dataset.go),
-    more: () => { ui.orders.shown += 25; renderList(); },
     export: exportCsv,
     tab: (el) => {
       const { key, value } = el.dataset;
-      if (key === 'orders') { ui.orders.tab = value; ui.orders.shown = 25; ui.orders.picked.clear(); }
+      if (key === 'orders') { ui.orders.tab = value; ui.orders.picked.clear(); }
       if (key === 'stock') ui.stock.format = value;
       if (key === 'reviews') ui.reviews.tab = value;
-      if (key === 'payments') { ui.payments.tab = value; ui.payments.shown = 25; }
+      if (key === 'payments') ui.payments.tab = value;
       else if (!['orders', 'stock', 'reviews'].includes(key)) ui[key].tab = value;
       render();
     },
@@ -927,25 +1297,36 @@
       toast(`${plural(ready.length, 'order')} marked packed`);
     },
     'order-next': (el) => orderChange(el.dataset.id, A.advance, 'Order updated'),
-    'order-cancel': (el) => orderChange(el.dataset.id, A.cancel, 'Order cancelled'),
+    'order-cancel': (el) => orderChange(el.dataset.id, (order) => A.cancel(order, D.BOOKS, D.WAREHOUSES), 'Order cancelled'),
     'order-refund': (el) => orderChange(el.dataset.id, A.refund, 'Refund recorded'),
     'order-rto': (el) => orderChange(el.dataset.id, A.markUndelivered, 'Marked as coming back'),
     'return-approve': (el) => orderChange(el.dataset.id, A.approveReturn, 'Return approved'),
+    'return-close': (el) => orderChange(el.dataset.id, A.closeReturn, 'Return closed'),
     'return-receive': (el) => {
       const restock = $('#restock', drawer).checked;
       orderChange(el.dataset.id, (order) => {
         A.receiveReturn(order);
-        if (restock) A.restock(D.BOOKS, order, D.WAREHOUSES);
+        if (restock) A.restock(D.BOOKS, order, D.WAREHOUSES, A.returnedLines(order));
       }, restock ? 'Received and back in stock' : 'Received');
     },
     review: (el) => {
-      store.reviews.find((r) => r.id === el.dataset.id).state = el.dataset.state;
+      const review = store.reviews.find((r) => r.id === el.dataset.id);
+      if (review.source === 'store') {
+        const db = Bridge.load();
+        Bridge.moderate(db, review.id, el.dataset.state);
+        Bridge.save(db);
+      }
+      review.state = el.dataset.state;
       render();
       toast(el.dataset.state === 'approved' ? 'Review approved' : 'Review hidden');
     },
     'offer-toggle': (el) => {
       const offer = store.offers.find((o) => o.code === el.dataset.code);
+      if (offer.sample) throw new RangeError('This is a sample code and is not connected to the store');
+      if (!offer.active && (offer.expired || (offer.endsOn && new Date(`${offer.endsOn}T23:59`) < D.TODAY))) throw new RangeError('That code has ended. Create a new one.');
       offer.active = !offer.active;
+      publishOffer(offer);
+      P.applyAdmin(D);
       render();
     },
   };
@@ -954,11 +1335,22 @@
     const control = event.target.closest('[data-action]');
     if (control) {
       const name = control.dataset.action;
-      if (allowed(ACTION_PERMS[name]) || name.startsWith('signin-')) actions[name](control);
+      if (allowed(ACTION_PERMS[name]) || name.startsWith('signin-')) {
+        const where = whereNow();
+        const before = toasts;
+        try {
+          actions[name](control);
+          pushLive();
+          if (toasts !== before && !name.startsWith('signin-')) recordActivity($('#toast').textContent, where);
+        } catch (error) {
+          if (!(error instanceof RangeError)) throw error;
+          toast(error.message);
+        }
+      }
       else toast('Your role cannot do that');
       return;
     }
-    if (event.target === drawer || event.target === palette || event.target === doc) { event.target.close(); return; }
+    if (event.target === drawer || event.target === palette || event.target === doc || event.target === previewDialog) { event.target.close(); return; }
     const row = event.target.closest('tr[data-open]');
     if (row && !event.target.closest('input, a, button, label')) openTarget(row.dataset.open);
   });
@@ -999,12 +1391,20 @@
       ui.orders.picked[el.checked ? 'add' : 'delete'](el.dataset.pick);
       renderList();
     } else if (el.matches('[data-pick-all]')) {
-      filteredOrders().slice(0, ui.orders.shown).forEach((o) => ui.orders.picked[el.checked ? 'add' : 'delete'](o.id));
+      /* Only the rows on this page, not the ones the pager has hidden. */
+      document.querySelectorAll('#list tbody tr:not([hidden]) [data-pick]').forEach((box) => ui.orders.picked[el.checked ? 'add' : 'delete'](box.dataset.pick));
       renderList();
     } else if (el.matches('[data-select]')) {
       const [view, key] = el.dataset.select.split('.');
       ui[view][key] = el.value;
-      renderList();
+      if (view === 'reports' || view === 'gst') render();
+      else renderList();
+    } else if (el.id === 'restore-file' && el.files && el.files.length) {
+      previewRestore(el);
+    } else if (el.id === 'import-file' && el.files && el.files.length) {
+      previewImport(el);
+    } else if (el.name === 'ebookfile' && el.files && el.files.length) {
+      readEbook(el);
     } else if ((el.name === 'cover' || el.name === 'photo') && el.files && el.files.length) {
       readCover(el);
     } else if (el.name === 'genre' && el.form && el.form.dataset.form === 'book' && ['4901', '4903'].includes(el.form.elements.hsn.value)) {
@@ -1017,7 +1417,7 @@
         if (!(error instanceof RangeError)) throw error;
         toast(error.message);
       }
-      if (route().page !== 'staff') location.hash = '#/overview'; else render();
+      if (route().page !== 'staff') location.hash = `#/${landing()}`; else render();
     } else if (el.name === 'order' && el.form && el.form.dataset.form === 'remit') {
       const sum = [...el.form.querySelectorAll('input[name=order]:checked')].reduce((n, i) => n + Number(i.dataset.amount), 0);
       $('#remit-sum', el.form).textContent = money(sum);
@@ -1046,8 +1446,11 @@
     const signing = kind.startsWith('signin-');
     if (!handler || (!signing && !allowed(FORM_PERMS[kind]))) return;
     try {
+      const where = whereNow();
       const message = handler(form);
       if (signing) return;
+      pushLive();
+      recordActivity(message, where);
       drawer.close();
       render();
       toast(message);
@@ -1091,8 +1494,8 @@
 
   Object.assign(LISTS, { orders: ordersList, books: booksList, inventory: stockList, payments: paymentsList });
   window.IFScreens({
-    D, B: window.IFBusiness, P, store, ui, esc, money, day, icon, head, tabs, select, searchField, thumb, textField, showDrawer, showDoc, allowed, toast, render,
-    PAGE_VIEWS, NAV, PAGES, PAGE_PERMS, ACTION_PERMS, FORM_PERMS, DRAWER_PERMS, drawers, forms, actions, LISTS, EXTRA_TASKS,
+    A, D, B: window.IFBusiness, Bridge, me: () => me, P, store, ui, esc, money, day, time, icon, head, tabs, select, searchField, thumb, textField, showDrawer, showDoc, allowed, toast, render,
+    PAGE_VIEWS, NAV, PAGES, PAGE_PERMS, ACTION_PERMS, FORM_PERMS, DRAWER_PERMS, drawers, forms, actions, LISTS, EXTRA_TASKS, EXTRA_SEARCH,
   });
 
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -1101,5 +1504,12 @@
   $('.bar-collapse').innerHTML = icon('panel');
   $('.bar-search').innerHTML = icon('search');
   window.addEventListener('hashchange', () => { if (me) navigate(); });
+  /* The store is open in another tab: an order or review arrives, or stock changes. */
+  let reload = 0;
+  window.addEventListener('storage', (event) => {
+    if (!me || !['if-mock-db', 'if-published'].includes(event.key)) return;
+    clearTimeout(reload);
+    reload = setTimeout(() => { P.applyAdmin(D); pullLive(); if (!drawer.open) render(); }, 250);
+  });
   navigate();
 })();

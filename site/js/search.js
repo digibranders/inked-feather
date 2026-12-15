@@ -257,11 +257,15 @@
         open();
       }
     });
-    return { open, close };
+    /* The one format picked in the panel, if any: a book opened from here starts on that edition. */
+    const pickedFormat = () => (filt.formats.size === 1 ? [...filt.formats][0] : '');
+    return { open, close, pickedFormat };
   }
 
   /* The header shows a field-shaped button that opens the panel. */
   const triggerHtml = () => `<button type="button" class="search-trigger" data-action="open-search"><img class="search-brand" src="assets/logo-feather.webp" alt="" width="22" height="22">${icon('search')}<span class="search-label">Search books and authors</span><span class="search-label-product">Search in Inked Feather</span><kbd aria-hidden="true">/</kbd></button>`;
 
-  root.IFSearch = { init, triggerHtml };
+  /* How many books a typed search finds, ignoring filters. Used to record what readers look for. */
+  const countFor = (query) => D.BOOKS.filter((b) => `${b.title} ${b.author} ${b.genre}`.toLowerCase().includes(lower(query))).length;
+  root.IFSearch = { init, triggerHtml, countFor };
 })(window);

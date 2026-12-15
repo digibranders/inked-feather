@@ -5,11 +5,13 @@
   const TODAY = new Date(2026, 11, 11);
   const FREE_SHIPPING_FROM = 499;
   const SHIPPING_FEE = 49;
-  const OFFER = { code: 'FIRSTPAGE10', rate: 0.10 };
+  /* The offer the website advertises. The admin can swap it for another code, so the wording follows it. */
+  const OFFER = { code: 'FIRSTPAGE10', rate: 0.10, kind: 'percent', headline: '10% off', scope: 'your first order' };
+  const DEFAULT_OFFER = { ...OFFER };
 
   const FORMATS = {
-    hardcover: { label: 'Hardcover', note: 'Cloth-bound, sewn pages' },
-    paperback: { label: 'Paperback', note: 'Soft cover with flaps' },
+    hardcover: { label: 'Hardcover', note: 'Cloth-bound, sewn pages', trim: [6, 9] },
+    paperback: { label: 'Paperback', note: 'Soft cover with flaps', trim: [5.5, 8.5] },
     ebook: { label: 'E-book', note: 'EPUB and PDF download' },
   };
 
@@ -252,15 +254,46 @@
   const subtotal = (lines) => lines.reduce((sum, l) => sum + bookById(l.bookId).prices[l.format] * l.qty, 0);
 
   /* Shipping is charged only when something physical is in the order and it is under the free threshold. */
-  function shippingFor(lines) {
+  function shippingFor(lines, code = '') {
     const physical = lines.some((l) => l.format !== 'ebook');
-    return physical && subtotal(lines) < FREE_SHIPPING_FROM ? SHIPPING_FEE : 0;
+    const free = Boolean(code) && !offerProblem(lines, code) && (offerFor(code) || {}).kind === 'delivery';
+    return physical && !free && subtotal(lines) < api.FREE_SHIPPING_FROM ? api.SHIPPING_FEE : 0;
   }
 
-  const discountFor = (lines, code) => (code === OFFER.code ? Math.round(subtotal(lines) * OFFER.rate) : 0);
+  /* Codes customers can use. The admin adds to this list, so it is a list and not a single code. */
+  const OFFERS = [{ code: OFFER.code, kind: 'percent', rate: OFFER.rate, active: true }];
+  const offerFor = (code) => OFFERS.find((o) => o.active && o.code === String(code || '').trim().toUpperCase());
+  const rupees = (n) => `₹${n.toLocaleString('en-IN')}`;
+  /* The part of the basket a code applies to: all of it, or one subject. */
+  const eligibleValue = (lines, offer) => lines
+    .filter((l) => !offer.subject || (bookById(l.bookId) || {}).genre === offer.subject)
+    .reduce((sum, l) => sum + bookById(l.bookId).prices[l.format] * l.qty, 0);
+
+  /* Why a code does not apply to this basket, in words a customer can act on. Empty when it does. */
+  function offerProblem(lines, code) {
+    const offer = offerFor(code);
+    if (!offer) return 'That discount code is not valid.';
+    if (offer.minOrder && subtotal(lines) < offer.minOrder) return `Add ${rupees(offer.minOrder - subtotal(lines))} more to use ${offer.code}.`;
+    if (offer.subject && !eligibleValue(lines, offer)) return `${offer.code} is for ${offer.subject} books only.`;
+    if (offer.kind === 'delivery' && !lines.some((l) => l.format !== 'ebook')) return `${offer.code} is for delivery, and this order has nothing to deliver.`;
+    return '';
+  }
+
+  function discountFor(lines, code) {
+    const offer = offerFor(code);
+    if (!offer || offerProblem(lines, code)) return 0;
+    const base = eligibleValue(lines, offer);
+    if (offer.kind === 'amount') return Math.min(offer.amount, base);
+    if (offer.kind === 'delivery') return 0;
+    return Math.round(base * offer.rate);
+  }
+
+  /* What the website says about the offer it is advertising. */
+  const offerHeadline = () => OFFER.headline || `${Math.round(OFFER.rate * 100)}% off`;
+  const offerLine = () => `${offerHeadline()} ${OFFER.scope}`;
 
   const api = {
-    AUTHORS, authorByName, authorById, booksBy, OFFER, discountFor, TODAY, FREE_SHIPPING_FROM, SHIPPING_FEE, FORMATS, WAREHOUSES, BOOKS,
+    AUTHORS, authorByName, authorById, booksBy, OFFER, DEFAULT_OFFER, offerHeadline, offerLine, OFFERS, offerFor, offerProblem, discountFor, TODAY, FREE_SHIPPING_FROM, SHIPPING_FEE, FORMATS, WAREHOUSES, BOOKS,
     bookById, warehouseById, isPincode, homeWarehouse, totalStock, route, subtotal, shippingFor, reviewData,
   };
 

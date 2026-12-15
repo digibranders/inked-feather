@@ -10,6 +10,8 @@
   const KEY = 'if-mock-db';
   const DEMO_OTP = '123456';
   const OTP_MINUTES = 5;
+  const RESEND_SECONDS = 30;
+  const MAX_TRIES = 5;
   const MOCK_SECRET = 'mock-gateway-secret';
   const SERVICE = { read: 40, write: 320 };
   const ORDER_FLOW = ['paid', 'packed', 'shipped', 'delivered'];
@@ -30,7 +32,7 @@
   const disk = () => {
     try { return root.localStorage || null; } catch { return null; }
   };
-  const fresh = () => ({ seq: 10481, orders: [], reviews: [], profiles: {}, otp: null, session: { guestId: '', phone: '', email: '' } });
+  const fresh = () => ({ seq: 10481, returnSeq: 20001, orders: [], reviews: [], returns: [], messages: [], blocked: [], searches: {}, profiles: {}, otp: null, session: { guestId: '', phone: '', email: '' } });
 
   function read() {
     const store = disk();
@@ -51,7 +53,11 @@
   let latency = { ...SERVICE };
   const setLatency = (next) => { latency = { ...latency, ...next }; };
   const pause = (kind) => new Promise((resolve) => { setTimeout(resolve, latency[kind] || 0); });
-  const now = () => new Date().toISOString();
+  /* Tests move the clock to check the return window; nothing else needs to. */
+  let clock = null;
+  const setClock = (fn) => { clock = fn; };
+  const nowMs = () => (clock ? clock() : Date.now());
+  const now = () => new Date(nowMs()).toISOString();
   const clone = (value) => JSON.parse(JSON.stringify(value));
 
   /* ---- validation ---- */
@@ -91,7 +97,9 @@
       return { bookId: book.id, format: l.format, qty: l.format === 'ebook' ? 1 : qty };
     });
     const code = String(coupon || '').trim().toUpperCase();
-    const couponApplied = code === D.OFFER.code;
+    const problem = code ? D.offerProblem(clean, code) : '';
+    const offer = problem ? null : D.offerFor(code);
+    const couponApplied = Boolean(offer);
     const priced = clean.map((l) => {
       const unit = D.bookById(l.bookId).prices[l.format];
       let warehouseId = null;
@@ -106,11 +114,11 @@
       return { ...l, unit, total: unit * l.qty, warehouseId, days, inStock };
     });
     const subtotal = D.subtotal(clean);
-    const shipping = D.shippingFor(clean);
-    const discount = couponApplied ? D.discountFor(clean, D.OFFER.code) : 0;
+    const shipping = D.shippingFor(clean, couponApplied ? offer.code : '');
+    const discount = couponApplied ? D.discountFor(clean, offer.code) : 0;
     return {
       lines: priced, subtotal, shipping, discount, total: subtotal + shipping - discount,
-      coupon: { code: code && couponApplied ? D.OFFER.code : '', status: !code ? 'none' : couponApplied ? 'applied' : 'invalid' },
+      coupon: { code: code && couponApplied ? offer.code : '', status: !code ? 'none' : couponApplied ? 'applied' : 'invalid', message: problem },
     };
   }
 
@@ -119,18 +127,30 @@
     await pause('write');
     const text = String(identifier || '').trim();
     const db = read();
+    let who;
     if (text.includes('@')) {
       const email = normaliseEmail(text);
       if (!email) throw new ApiError('bad_email', 'Enter an email such as name@example.com.', 400, { email: 'Enter an email such as name@example.com.' });
-      db.otp = { email, code: DEMO_OTP, expires: Date.now() + OTP_MINUTES * 60000, tries: 0 };
+      who = { email };
     } else {
       const local = normalisePhone(text);
       if (!local) throw new ApiError('bad_phone', 'Enter a 10-digit Indian mobile number.', 400, { phone: 'Enter a 10-digit Indian mobile number.' });
-      db.otp = { phone: local, code: DEMO_OTP, expires: Date.now() + OTP_MINUTES * 60000, tries: 0 };
+      who = { phone: local };
     }
+    /* Asking again for the same number or email too quickly is refused, so codes cannot be spammed. */
+    const last = db.otp;
+    const sameTarget = last && (who.email ? last.email === who.email : last.phone === who.phone);
+    const waited = last ? (nowMs() - last.sentAt) / 1000 : RESEND_SECONDS;
+    if (sameTarget && waited < RESEND_SECONDS) {
+      const retryIn = Math.ceil(RESEND_SECONDS - waited);
+      const error = new ApiError('too_soon', `Please wait ${retryIn} seconds before asking for another code.`, 429);
+      error.retryIn = retryIn;
+      throw error;
+    }
+    db.otp = { ...who, code: DEMO_OTP, sentAt: nowMs(), expires: nowMs() + OTP_MINUTES * 60000, tries: 0 };
     write(db);
     /* demoCode exists only because this is a mock: a real server texts or emails the code and returns nothing. */
-    return { sent: true, resendIn: 30, demoCode: DEMO_OTP };
+    return { sent: true, resendIn: RESEND_SECONDS, demoCode: DEMO_OTP };
   }
 
   async function verifyOtp({ phone, email, code }) {
@@ -140,12 +160,16 @@
     const local = email ? '' : normalisePhone(phone);
     const mail = email ? normaliseEmail(email) : '';
     if (!otp || (mail ? otp.email !== mail : otp.phone !== local)) throw new ApiError('no_code', 'Ask for a new code first.', 400);
-    if (Date.now() > otp.expires) throw new ApiError('code_expired', 'That code has expired. Ask for a new one.', 400);
-    if (otp.tries >= 5) throw new ApiError('too_many_tries', 'Too many wrong codes. Ask for a new one.', 429);
+    if (nowMs() > otp.expires) throw new ApiError('code_expired', 'That code has expired. Ask for a new one.', 400);
+    if (otp.tries >= MAX_TRIES) throw new ApiError('too_many_tries', 'Too many wrong codes. Ask for a new one.', 429);
     if (String(code).trim() !== otp.code) {
       otp.tries += 1;
       write(db);
-      throw new ApiError('wrong_code', 'That code is not right.', 400, { code: 'That code is not right.' });
+      const left = MAX_TRIES - otp.tries;
+      const message = left > 0
+        ? `That code is not right. Check the message and try again. ${left} ${left === 1 ? 'try' : 'tries'} left.`
+        : 'That code is not right. You have used all your tries, so ask for a new code.';
+      throw new ApiError('wrong_code', message, 400, { code: message });
     }
     db.otp = null;
     db.session.phone = local;
@@ -250,6 +274,17 @@
   /* ---- orders ---- */
   const publicOrder = (o) => clone(o);
 
+  /* Copies for an order are set aside the moment it is placed, and put back if it is cancelled. */
+  function moveStock(order, direction) {
+    order.lines.filter((l) => l.format !== 'ebook' && l.warehouseId).forEach((l) => {
+      const book = D.bookById(l.bookId);
+      const at = D.WAREHOUSES.findIndex((w) => w.id === l.warehouseId);
+      if (book && book.stock[l.format] && at >= 0) book.stock[l.format][at] = Math.max(0, book.stock[l.format][at] + direction * l.qty);
+    });
+    /* The admin and the store share these counts through the browser's storage. */
+    if (root.IFPublish) root.IFPublish.saveStock(D);
+  }
+
   /* A signed-in buyer owns every order placed with the mobile number or the email they verified. */
   const isMine = (order, session) => (Boolean(session.phone) && order.owner.phone === session.phone)
     || (Boolean(session.email) && order.owner.email === session.email);
@@ -268,6 +303,11 @@
     if (!phone) fields.phone = 'Enter a 10-digit Indian mobile number.';
     const physical = Array.isArray(lines) && lines.some((l) => l.format !== 'ebook');
     if (physical) Object.assign(fields, addressProblems(address));
+    /* The publisher can stop orders from a number or an email in the admin. */
+    const mail = normaliseEmail(contact.email);
+    if ((read().blocked || []).some((b) => (b.phone && b.phone === phone) || (b.email && mail && b.email === mail))) {
+      throw new ApiError('blocked', 'We are not able to take orders from this account. Please write to us from the Contact page.', 403);
+    }
     const methods = physical ? ['UPI', 'Card', 'COD'] : ['UPI', 'Card'];
     if (!methods.includes(paymentMethod)) fields.payment = 'Choose a payment method.';
     if (Object.keys(fields).length) throw new ApiError('invalid', 'Please check the highlighted details.', 422, fields);
@@ -294,6 +334,8 @@
       owner: { guestId: db.session.guestId, phone: db.session.phone || phone, email: db.session.email || normaliseEmail(contact.email) },
       events: [{ status: cod ? 'confirmed' : 'pending_payment', at: now() }],
     };
+    moveStock(order, -1);
+    order.reserved = true;
     db.orders.unshift(order);
     write(db);
     return {
@@ -353,6 +395,9 @@
     if (!CANCELLABLE.includes(order.status)) throw new ApiError('not_cancellable', 'This order has already left the warehouse.', 409);
     order.status = 'cancelled';
     order.events.push({ status: 'cancelled', at: now() });
+    /* Cash on delivery and unpaid orders have taken no money, so only an online payment that went through is owed back. */
+    if (order.payment.method !== 'COD' && order.payment.status === 'paid') order.refundOwed = order.total;
+    if (order.reserved) { moveStock(order, 1); order.reserved = false; }
     write(db);
     return publicOrder(order);
   }
@@ -371,6 +416,119 @@
     order.events.push({ status: order.status, at: now() });
     write(db);
     return publicOrder(order);
+  }
+
+  /* ---- returns: a delivered printed book can come back within a week ----
+     The seven days is a placeholder until the client confirms their policy. */
+  const RETURN_DAYS = 7;
+  const RETURN_REASONS = {
+    damaged: 'It arrived damaged', wrong_book: 'Wrong book sent', not_as_described: 'Not as described',
+    changed_mind: 'I changed my mind', other: 'Something else',
+  };
+  const RETURN_FLOW = ['requested', 'approved', 'received', 'refunded'];
+  const RETURN_MESSAGES = {
+    digital: 'E-books cannot be returned.',
+    not_delivered: 'You can return a book once it has been delivered.',
+    window_closed: `The ${RETURN_DAYS}-day return window for this order has closed.`,
+    already_requested: 'A return has already been requested for this book.',
+  };
+
+  const deliveredAt = (order) => (order.events.slice().reverse().find((e) => e.status === 'delivered') || {}).at;
+
+  function returnState(db, order, line) {
+    if (line.format === 'ebook') return { state: 'digital' };
+    if (order.status !== 'delivered') return { state: 'not_delivered' };
+    if (db.returns.some((r) => r.orderId === order.id && r.bookId === line.bookId && r.format === line.format)) return { state: 'already_requested' };
+    const left = Math.ceil((Date.parse(deliveredAt(order)) + RETURN_DAYS * 86400000 - nowMs()) / 86400000);
+    return left > 0 ? { state: 'eligible', daysLeft: Math.min(left, RETURN_DAYS) } : { state: 'window_closed' };
+  }
+
+  const ownedOrders = (db) => db.orders.filter((o) => ownsOrder(o, db.session));
+
+  async function returnOverview() {
+    await pause('read');
+    const db = read();
+    const orders = ownedOrders(db);
+    const ids = new Set(orders.map((o) => o.id));
+    const eligible = orders.flatMap((o) => o.lines.map((line) => ({ order: o, line, gate: returnState(db, o, line) }))
+      .filter((x) => x.gate.state === 'eligible')
+      .map((x) => ({ orderId: x.order.id, bookId: x.line.bookId, format: x.line.format, qty: x.line.qty, daysLeft: x.gate.daysLeft })));
+    return { eligible, requests: clone(db.returns.filter((r) => ids.has(r.orderId))) };
+  }
+
+  async function requestReturn({ orderId, bookId, reason, note = '' } = {}) {
+    await pause('write');
+    const db = read();
+    const order = db.orders.find((o) => o.id === orderId);
+    if (!order || !ownsOrder(order, db.session)) throw new ApiError('not_found', 'We could not find that order.', 404);
+    const line = order.lines.find((l) => l.bookId === bookId);
+    if (!line) throw new ApiError('not_found', 'That book is not in this order.', 404);
+    const gate = returnState(db, order, line);
+    if (gate.state !== 'eligible') throw new ApiError('not_returnable', RETURN_MESSAGES[gate.state], 409);
+    const fields = {};
+    if (!RETURN_REASONS[reason]) fields.reason = 'Choose a reason.';
+    const text = String(note || '').trim();
+    if (text.length > 300) fields.note = 'Keep this under 300 characters.';
+    else if (reason === 'other' && text.length < 5) fields.note = 'Tell us a little more.';
+    if (Object.keys(fields).length) throw new ApiError('invalid', 'Please check the highlighted details.', 422, fields);
+    const request = {
+      id: `RT-${db.returnSeq}`, orderId, bookId, format: line.format, qty: line.qty, reason, reasonLabel: RETURN_REASONS[reason], note: text, status: 'requested', createdAt: now(),
+      refund: { amount: line.total, to: order.payment.method === 'COD' ? 'upi_or_bank' : 'original' },
+      events: [{ status: 'requested', at: now() }],
+    };
+    db.returnSeq += 1;
+    db.returns.unshift(request);
+    write(db);
+    return clone(request);
+  }
+
+  /* Demo only: stands in for the shop approving, receiving and refunding the return. */
+  async function advanceReturn(id) {
+    await pause('write');
+    const db = read();
+    const request = db.returns.find((r) => r.id === id);
+    const order = request && db.orders.find((o) => o.id === request.orderId);
+    if (!order || !ownsOrder(order, db.session)) throw new ApiError('not_found', 'We could not find that return.', 404);
+    const at = RETURN_FLOW.indexOf(request.status);
+    if (at === RETURN_FLOW.length - 1) throw new ApiError('not_advanceable', 'This return is already complete.', 409);
+    request.status = RETURN_FLOW[at + 1];
+    request.events.push({ status: request.status, at: now() });
+    write(db);
+    return clone(request);
+  }
+
+  /* ---- library: the e-books a signed-in customer has paid for ---- */
+  const LIBRARY_STATUSES = ['paid', 'packed', 'shipped', 'delivered'];
+  /* EPUB is the format most e-book stores sell. The client confirms what files they will supply, and whether they are DRM-protected. */
+  const EBOOK_FORMATS = ['EPUB', 'PDF'];
+
+  function libraryItems(db) {
+    if (!db.session.phone && !db.session.email) throw new ApiError('auth_required', 'Sign in to see your library.', 401);
+    const seen = new Set();
+    return db.orders
+      .filter((o) => isMine(o, db.session) && LIBRARY_STATUSES.includes(o.status))
+      .flatMap((o) => o.lines.filter((l) => l.format === 'ebook').map((l) => ({ bookId: l.bookId, orderId: o.id, boughtAt: o.createdAt, formats: EBOOK_FORMATS })))
+      .filter((item) => !seen.has(item.bookId) && seen.add(item.bookId));
+  }
+
+  async function listLibrary() {
+    await pause('read');
+    return clone(libraryItems(read()));
+  }
+
+  /* A stand-in file. The real e-book files come from the client; the ownership check is the real rule. */
+  async function downloadEbook(bookId) {
+    await pause('write');
+    const items = libraryItems(read());
+    const book = D.bookById(bookId);
+    if (!book || !items.some((i) => i.bookId === bookId)) throw new ApiError('not_owned', 'You have not bought this e-book.', 403);
+    /* The file the publisher uploaded in the admin, when there is one. */
+    const real = root.IFPublish && root.IFPublish.ebookFile(bookId);
+    if (real) return { filename: real.name, mime: real.mime, dataUrl: real.data };
+    return {
+      filename: `${bookId}-demo.txt`, mime: 'text/plain',
+      content: `${book.title}\nby ${book.author}\n\nThis is a demo copy. The real e-book file will be supplied by the publisher.\n`,
+    };
   }
 
   /* ---- reviews: only people who bought the book may rate it ---- */
@@ -402,7 +560,7 @@
     const book = D.bookById(bookId);
     if (!book) throw new ApiError('not_found', 'Book not found.', 404);
     const seed = D.reviewData(book);
-    const mine = read().reviews.filter((r) => r.bookId === bookId);
+    const mine = read().reviews.filter((r) => r.bookId === bookId && !r.hidden);
     const distribution = seed.distribution.map((d) => ({ ...d, count: d.count + mine.filter((r) => r.rating === d.rating).length }));
     const ratingCount = seed.ratingCount + mine.length;
     const average = Number((distribution.reduce((s, d) => s + d.rating * d.count, 0) / ratingCount).toFixed(1));
@@ -433,7 +591,7 @@
     const buyer = db.orders.find((o) => isMine(o, db.session));
     const [first = 'Reader', last = ''] = (buyer ? buyer.contact.name : 'Reader').split(/\s+/);
     const review = {
-      bookId, rating, title: title.trim(), text: text.trim(), phone: db.session.phone, email: db.session.email,
+      id: `RV-${nowMs()}-${db.reviews.length + 1}`, bookId, rating, title: title.trim(), text: text.trim(), phone: db.session.phone, email: db.session.email,
       reviewer: `${first} ${last ? `${last[0]}.` : ''}`.trim(), createdAt: now(),
     };
     db.reviews.unshift(review);
@@ -441,8 +599,63 @@
     return { ...review, phone: undefined, email: undefined, verified: true };
   }
 
+  /* ---- what people search for, so the publisher can see what readers want ---- */
+  const MAX_TERMS = 300;
+  async function recordSearch(term, results) {
+    const text = String(term || '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 60);
+    if (!text) return;
+    const db = read();
+    db.searches = db.searches || {};
+    const entry = db.searches[text] || { term: text, count: 0, found: 0, last: '' };
+    entry.count += 1;
+    entry.found = Math.max(0, Number(results) || 0);
+    entry.last = now();
+    db.searches[text] = entry;
+    const keys = Object.keys(db.searches);
+    if (keys.length > MAX_TERMS) keys.sort((a, b) => db.searches[a].last.localeCompare(db.searches[b].last)).slice(0, keys.length - MAX_TERMS).forEach((k) => { delete db.searches[k]; });
+    write(db);
+  }
+
+  /* ---- contact form: messages land in the admin's inbox ---- */
+  const MESSAGE_TOPICS = ['Order or delivery', 'Returns and refunds', 'Books and authors', 'Trade and bulk orders', 'Something else'];
+
+  async function sendMessage({ name, email, topic, text } = {}) {
+    await pause('write');
+    const fields = {};
+    if (!requireText(name, 2, 80)) fields.name = 'Enter your name.';
+    if (!EMAIL.test(String(email || '').trim())) fields.email = 'Enter an email such as name@example.com.';
+    if (!MESSAGE_TOPICS.includes(topic)) fields.topic = 'Choose what it is about.';
+    if (!requireText(text, 10, 1000)) fields.text = 'Write at least a sentence (10 to 1000 characters).';
+    if (Object.keys(fields).length) throw new ApiError('invalid', 'Please check the highlighted details.', 422, fields);
+    const db = read();
+    db.messages = db.messages || [];
+    const message = { id: `MSG-${db.messages.length + 301}`, name: name.trim(), email: email.trim(), topic, text: text.trim(), createdAt: now(), status: 'new' };
+    db.messages.unshift(message);
+    write(db);
+    return { id: message.id };
+  }
+
+  /* ---- site feedback: the tab on the side of every page ---- */
+  const FEEDBACK_TOPICS = ['Finding books', 'Cart and checkout', 'Delivery', 'Reading and e-books', 'Something else'];
+
+  async function sendFeedback({ rating, topic, text, email, page } = {}) {
+    await pause('write');
+    const fields = {};
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) fields.rating = 'Choose how it was, from 1 to 5.';
+    if (!FEEDBACK_TOPICS.includes(topic)) fields.topic = 'Choose what it is about.';
+    if (String(text || '').length > 1000) fields.text = 'Keep it under 1000 characters.';
+    if (String(email || '').trim() && !EMAIL.test(String(email).trim())) fields.email = 'Enter an email such as name@example.com, or leave it empty.';
+    if (Object.keys(fields).length) throw new ApiError('invalid', 'Please check the highlighted details.', 422, fields);
+    const db = read();
+    db.feedback = db.feedback || [];
+    const entry = { id: `FB-${db.feedback.length + 101}`, rating, topic, text: String(text || '').trim(), email: String(email || '').trim(), page: String(page || '').slice(0, 120), createdAt: now() };
+    db.feedback.unshift(entry);
+    write(db);
+    return { id: entry.id };
+  }
+
   const api = {
-    ApiError, DEMO_OTP, setLatency, reset,
+    ApiError, DEMO_OTP, RESEND_SECONDS, RETURN_DAYS, RETURN_REASONS, setLatency, setClock, reset,
     /* Test helper: behaves like clearing cookies, so the next caller is a different browser. */
     forgetSession: () => { const db = read(); db.session = { guestId: `g-${Math.random().toString(36).slice(2, 10)}`, phone: '', email: '' }; write(db); },
     delivery: async (query) => { await pause('read'); return delivery(query); },
@@ -453,6 +666,13 @@
     payments: { gatewayCharge, verify: verifyPayment },
     orders: { get: getOrder, list: listOrders, cancel: cancelOrder, advance: advanceOrder },
     reviews: { list: listReviews, eligibility: reviewEligibility, create: createReview },
+    returns: { overview: returnOverview, request: requestReturn, advance: advanceReturn },
+    library: { list: listLibrary, download: downloadEbook },
+    contact: { send: sendMessage, topics: MESSAGE_TOPICS },
+    searches: { record: recordSearch },
+    /* Reads and writes the whole mock database. For tests and for the admin preview, never for the store's screens. */
+    dev: { read, write },
+    feedback: { send: sendFeedback, topics: FEEDBACK_TOPICS },
     normalisePhone,
     normaliseEmail,
   };

@@ -173,5 +173,48 @@ test('sample data has cash waiting with couriers, some of it overdue', () => {
   for (const o of orders.filter((x) => x.payment === 'Cash on delivery')) assert.ok(o.warehouse, `${o.id} is a download paid in cash`);
   const states = orders.filter((o) => o.payment === 'Cash on delivery').map((o) => A.payment(o, D.TODAY).state);
   for (const state of ['with_courier', 'overdue', 'received']) assert.ok(states.includes(state), state);
-  assert.deepEqual(staff.map((s) => s.role), ['owner', 'operations', 'catalogue', 'accounts']);
+  assert.deepEqual(staff.map((s) => s.role), ['owner', 'operations', 'catalogue', 'accounts', 'author']);
+});
+
+test('staff can change their own name, but not to nothing', () => {
+  const { staff } = A.createStore(D);
+  assert.equal(A.rename(staff, 's2', '  Ramesh K Yadav ').name, 'Ramesh K Yadav');
+  assert.throws(() => A.rename(staff, 's2', '   '), /name/);
+  assert.throws(() => A.rename(staff, 's2', 'x'.repeat(61)), /60/);
+  assert.throws(() => A.rename(staff, 'nobody', 'Someone'), /team/);
+});
+
+test('an author can be given their own sign-in, tied to one author, and sees only the author role', () => {
+  const { staff } = A.createStore(D);
+  assert.throws(() => A.invite(staff, { name: 'Meera', email: 'm@x.in', role: 'author' }), /which author/i);
+  const person = A.invite(staff, { name: 'Meera R', email: 'm@x.in', role: 'author', authorId: 'meera-raghavan' });
+  assert.equal(person.authorId, 'meera-raghavan');
+  assert.ok(A.can('author', 'own'));
+  assert.ok(!A.can('author', 'orders.view') && !A.can('author', 'royalties') && !A.can('author', 'overview'));
+  assert.ok(A.can('operations', 'overview') && A.can('owner', 'overview'));
+  assert.throws(() => A.invite(staff, { name: 'Other', email: 'o@x.in', role: 'accounts', authorId: 'meera-raghavan' }), /only for authors/i);
+});
+
+test('a custom role holds only what it is given, and the owner-only powers cannot be handed out', () => {
+  const { staff } = A.createStore(D);
+  const role = A.defineRole({ label: 'Warehouse lead', permissions: ['orders.view', 'orders.fulfil', 'inventory.view'] });
+  assert.ok(A.can(role.key, 'orders.fulfil') && !A.can(role.key, 'orders.refund'));
+  assert.match(A.ROLES[role.key].does, /pack and ship/i);
+  assert.throws(() => A.defineRole({ label: 'Sneaky', permissions: ['staff'] }), /cannot be given/);
+  assert.throws(() => A.defineRole({ label: 'Warehouse lead', permissions: ['orders.view'] }), /already/);
+  assert.throws(() => A.defineRole({ label: 'Empty', permissions: [] }), /at least one/);
+  assert.throws(() => A.defineRole({ label: 'X', permissions: ['orders.view'] }), /name/);
+  A.setRole(staff, 's2', role.key);
+  assert.throws(() => A.removeRole(staff, role.key), /still has this role/);
+  A.setRole(staff, 's2', 'operations');
+  A.removeRole(staff, role.key);
+  assert.ok(!A.ROLES[role.key] && !A.can(role.key, 'orders.view'));
+  assert.throws(() => A.removeRole(staff, 'owner'), /built in/);
+});
+
+test('two-step sign-in can be switched on for a person', () => {
+  const { staff } = A.createStore(D);
+  assert.equal(A.setTwoStep(staff, 's2', true).twoStep, true);
+  assert.equal(A.setTwoStep(staff, 's2', false).twoStep, false);
+  assert.throws(() => A.setTwoStep(staff, 'nobody', true), /team/);
 });

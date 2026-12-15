@@ -12,11 +12,11 @@
   <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&display=swap" rel="stylesheet">
   <link rel="preconnect" href="https://api.fontshare.com">
   <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css?v=362">
+  <link rel="stylesheet" href="css/styles.css?v=480">
 </head>
 <body>
   <a class="skip" href="#main" onclick="event.preventDefault(); document.getElementById('main').focus();">Skip to content</a>
-  <p class="strip"><span class="snowfall" aria-hidden="true"></span><span>Free delivery over ₹499 · Sample offer <strong>FIRSTPAGE10</strong></span></p>
+  <p class="strip"><span class="snowfall" aria-hidden="true"></span><span>Free delivery over <span data-free-from>₹499</span> · Sample offer <strong data-offer-code>FIRSTPAGE10</strong></span></p>
   <header id="topbar" class="topbar">
     <div class="wrap topbar-row">
       <nav class="topnav" aria-label="Main">
@@ -61,8 +61,7 @@
         <div class="footer-card">
           <div class="footer-main">
             <div class="footer-brand">
-              <a href="#/" aria-label="Inked Feather Publication, home"><img src="assets/logo-feather.webp" alt="" width="720" height="564" loading="lazy">
-              <span>Inked Feather</span><small>Publication</small></a>
+              <a href="#/" aria-label="Inked Feather Publication, home"><img src="assets/logo-full.webp" alt="Inked Feather Publication" width="900" height="721" loading="lazy"></a>
               <p class="footer-line">Books for every reader, packed at the warehouse nearest you.</p>
               <a class="btn btn-solid footer-go" href="#/books">Browse the books</a>
               <address>Office address to come from the client.<br>hello@inkedfeather.example &middot; Phone number to come.</address>
@@ -107,7 +106,7 @@
               <li><img src="assets/pay/visa.svg" alt="Visa" height="14"></li>
               <li><img src="assets/pay/mastercard.svg" alt="Mastercard" height="22"></li>
               <li><img src="assets/pay/rupay.svg" alt="RuPay" height="16"></li>
-              <li class="cod" title="Cash on delivery"><svg viewBox="0 0 48 30" role="img" aria-label="Cash on delivery"><g fill="none" stroke="#2f5d3a" stroke-width="1.6"><rect x="9" y="8" width="30" height="14" rx="2"/><circle cx="24" cy="15" r="3.6"/></g><circle cx="13.5" cy="15" r="1" fill="#2f5d3a"/><circle cx="34.5" cy="15" r="1" fill="#2f5d3a"/></svg></li></ul>
+              <li class="cod" title="Cash on delivery"><img src="assets/pay/cod.png" alt="Cash on delivery" width="240" height="240" loading="lazy"></li></ul>
             <p>© 2026 Inked Feather Publication. All rights reserved.</p>
           </div>
         </div>
@@ -122,20 +121,22 @@
     <a href="#/orders" data-tab="orders" data-icon="box"><span>Orders</span></a>
     <a href="#/account" data-tab="account" data-icon="user"><span>Account</span></a>
   </nav>
+  <button type="button" class="feedback-tab" data-action="open-feedback" aria-haspopup="dialog">Feedback</button>
   <dialog id="sheet" class="sheet"></dialog>
   <dialog id="offer" class="offer" aria-labelledby="offer-title"></dialog>
   <dialog id="reader" class="reader" aria-label="Free sample pages"></dialog>
   <div id="toast" class="toast" role="status"></div>
+  <div id="added" class="added" role="status" hidden></div>
 
-  <script src="js/data.js?v=362"></script>
-  <script src="js/api.js?v=362"></script>
-  <script src="js/covers.js?v=362"></script>
-  <script src="js/samples.js?v=362"></script>
-  <script src="admin/publish.js?v=362"></script>
-  <script src="js/ui.js?v=362"></script>
-  <script src="js/search.js?v=362"></script>
-  <script src="js/reader.js?v=362"></script>
-  <script src="js/views.js?v=362"></script>
-  <script src="js/app.js?v=362"></script>
+  <script src="js/data.js?v=478"></script>
+  <script src="js/api.js?v=478"></script>
+  <script src="js/covers.js?v=478"></script>
+  <script src="js/samples.js?v=478"></script>
+  <script src="admin/publish.js?v=480"></script>
+  <script src="js/ui.js?v=478"></script>
+  <script src="js/search.js?v=478"></script>
+  <script src="js/reader.js?v=478"></script>
+  <script src="js/views.js?v=480"></script>
+  <script src="js/app.js?v=478"></script>
 </body>
 </html>

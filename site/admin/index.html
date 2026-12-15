@@ -30,8 +30,10 @@
         <p class="crumbs" id="crumbs"></p>
         <div class="bar-end">
           <button type="button" class="icon-btn bar-search" data-action="palette" aria-label="Search"></button>
-          <span class="who"><span class="who-mark" aria-hidden="true"></span><span class="who-name"></span></span>
-          <button type="button" class="btn" data-action="signout">Sign out</button>
+          <div class="account">
+            <button type="button" class="who account-btn" id="account-btn" data-action="account" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu" aria-label="Account menu"><span class="who-mark" aria-hidden="true"></span><span class="who-name"></span><span class="account-caret" aria-hidden="true"></span></button>
+            <div class="account-menu" id="account-menu" role="menu" aria-labelledby="account-btn" hidden></div>
+          </div>
         </div>
       </header>
       <div class="work-body">
@@ -43,6 +45,7 @@
   <dialog class="drawer" id="drawer" aria-labelledby="drawer-title"></dialog>
   <dialog class="palette" id="palette" aria-label="Search orders, books and pages"></dialog>
   <dialog class="doc" id="doc" aria-label="Document preview"></dialog>
+  <dialog class="preview" id="preview" aria-label="How the book will look on the store"></dialog>
   <div id="print-root"></div>
   <p class="toast" id="toast" role="status" aria-live="polite"></p>
 
@@ -52,6 +55,9 @@
   <script src="publish.js"></script>
   <script src="model.js"></script>
   <script src="dropdown.js"></script>
+  <script src="rownumbers.js"></script>
+  <script src="pager.js"></script>
+  <script src="bridge.js"></script>
   <script src="business.js"></script>
   <script src="screens.js"></script>
   <script src="admin.js"></script>

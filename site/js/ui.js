@@ -23,14 +23,14 @@
       const cart = Array.isArray(raw.cart) ? raw.cart.filter((l) => {
         const b = D.bookById(l && l.bookId);
         return b && b.status !== 'draft' && b.prices[l.format] && Number.isInteger(l.qty) && l.qty > 0 && l.qty <= 10;
-      }).map(({ bookId, format, qty }) => ({ bookId, format, qty })) : [];
+      }).map(({ bookId, format, qty, selected }) => (selected === false ? { bookId, format, qty, selected } : { bookId, format, qty })) : [];
       return { cart, coupon: typeof raw.coupon === 'string' ? raw.coupon : '', pincode: D.isPincode(raw.pincode || '') ? raw.pincode : '' };
     } catch { return { cart: [], coupon: '', pincode: '' }; }
   };
   const basket = loadBasket();
 
   const state = {
-    cart: basket.cart, // { bookId, format, qty }
+    cart: basket.cart, // { bookId, format, qty, selected? }; selected is false when the book is unticked
     favourites: loadFavs(),
     pincode: basket.pincode,
     coupon: basket.coupon,
@@ -76,6 +76,9 @@
     heart: ['M178,34c-20.65,0-38.73,8.88-50,23.89C116.73,42.88,98.65,34,78,34A60.07,60.07,0,0,0,18,94c0,29.2,18.2,59.59,54.1,90.31a334.68,334.68,0,0,0,53.06,37,6,6,0,0,0,5.68,0,334.68,334.68,0,0,0,53.06-37C219.8,153.59,238,123.2,238,94A60.07,60.07,0,0,0,178,34ZM128,209.11C111.59,199.64,30,149.72,30,94A48.05,48.05,0,0,1,78,46c20.28,0,37.31,10.83,44.45,28.27a6,6,0,0,0,11.1,0C140.69,56.83,157.72,46,178,46a48.05,48.05,0,0,1,48,48C226,149.72,144.41,199.64,128,209.11Z',
       'M240,94c0,70-103.79,126.66-108.21,129a8,8,0,0,1-7.58,0C119.79,220.66,16,164,16,94A62.07,62.07,0,0,1,78,32c20.65,0,38.73,8.88,50,23.89C139.27,40.88,157.35,32,178,32A62.07,62.07,0,0,1,240,94Z'],
     share: ['M176,160a39.89,39.89,0,0,0-28.62,12.09l-46.1-29.63a39.8,39.8,0,0,0,0-28.92l46.1-29.63a40,40,0,1,0-8.66-13.45l-46.1,29.63a40,40,0,1,0,0,55.82l46.1,29.63A40,40,0,1,0,176,160Zm0-128a24,24,0,1,1-24,24A24,24,0,0,1,176,32ZM64,152a24,24,0,1,1,24-24A24,24,0,0,1,64,152Zm112,72a24,24,0,1,1,24-24A24,24,0,0,1,176,224Z'],
+    headset: ['M201.89,54.66A103.43,103.43,0,0,0,128.79,24H128A104,104,0,0,0,24,128v56a24,24,0,0,0,24,24H64a24,24,0,0,0,24-24V144a24,24,0,0,0-24-24H40.36A88.12,88.12,0,0,1,190.54,65.93,87.39,87.39,0,0,1,215.65,120H192a24,24,0,0,0-24,24v40a24,24,0,0,0,24,24h24a24,24,0,0,1-24,24H136a8,8,0,0,0,0,16h56a40,40,0,0,0,40-40V128A103.41,103.41,0,0,0,201.89,54.66ZM64,136a8,8,0,0,1,8,8v40a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V136Zm128,56a8,8,0,0,1-8-8V144a8,8,0,0,1,8-8h24v56Z'],
+    info: ['M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z'],
+    document: ['M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-32-80a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,136Zm0,32a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,168Z'],
     check: ['M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z'],
     star: ['M128,34L153.9,102.4L226.9,105.9L169.8,151.6L189.1,222.1L128,182L66.9,222.1L86.2,151.6L29.1,105.9L102.1,102.4Z'],
   };
@@ -103,7 +106,6 @@
   }
 
   const fromPrice = (book) => Math.min(...Object.values(book.prices));
-  const formatList = (book) => Object.keys(book.prices).map((f) => D.FORMATS[f].label.replace('-', '\u2011')).join(' · ');
   const rating = (book) => {
     const feedback = D.reviewData(book);
     const average = feedback.average.toFixed(1);
@@ -127,19 +129,19 @@
         <span class="card-title">${esc(book.title)}</span>
         <span class="card-author">${face(book.author)}<span>${esc(book.author)}</span></span>
         ${rating(book)}
-        <span class="card-price">From ${money(fromPrice(book))}</span>
-        <span class="card-formats">${formatList(book)}</span></a>
+        <span class="card-price">From ${money(fromPrice(book))}</span></a>
     </article>`;
   }
 
   let returnFocus = null;
 
   /* One sheet at a time: a bottom sheet on phones, a side drawer on wide screens.
-     `popup` shows it as a centred box on every screen instead. */
-  function openSheet(title, body, { popup = false } = {}) {
+     `popup` shows it as a centred box on every screen instead; `full` fills a phone screen. */
+  function openSheet(title, body, { popup = false, full = false } = {}) {
     const host = document.getElementById('sheet');
     if (!host.open) returnFocus = document.activeElement;
     host.classList.toggle('is-popup', popup);
+    host.classList.toggle('is-full', full);
     host.innerHTML = `<div class="sheet-head"><h2>${esc(title)}</h2>
       <button type="button" class="icon-btn" data-action="close-sheet" aria-label="Close">${icon('close')}</button></div>
       <div class="sheet-body">${body}</div>`;
@@ -167,5 +169,8 @@
     try { localStorage.setItem('if-basket', JSON.stringify({ cart: state.cart, coupon: state.coupon, pincode: state.pincode })); } catch { /* storage is full or blocked */ }
   }
 
-  root.IFUI = { persist, state, esc, face, money, dayText, icon, cover, volume, bookCard, rating, openSheet, closeSheet, toast };
+  /* The books that are ticked in the cart: only these are priced, checked out and removed after an order. */
+  const chosen = () => state.cart.filter((l) => l.selected !== false);
+
+  root.IFUI = { persist, chosen, state, esc, face, money, dayText, icon, cover, volume, bookCard, rating, openSheet, closeSheet, toast };
 })(window);
