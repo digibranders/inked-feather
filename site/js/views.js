@@ -1537,10 +1537,10 @@
     const saved = root.IFPublish && root.IFPublish.read().pages[slug];
     if (saved) {
       const lines = String(saved.body).split(/\n+/).filter((p) => p.trim());
-      return { title: esc(saved.title), tab: 'home', html: `<div class="wrap page narrow">${pageBar(saved.title, '#/')}<h1 class="pg-h1">${esc(saved.title)}</h1>${lines.map((p) => `<p>${esc(p)}</p>`).join('')}${slug === 'contact' ? contactForm() : ''}</div>` };
+      return { title: esc(saved.title), tab: 'account', html: `<div class="wrap page narrow">${pageBar(saved.title, '#/')}<h1 class="pg-h1">${esc(saved.title)}</h1>${lines.map((p) => `<p>${esc(p)}</p>`).join('')}${slug === 'contact' ? contactForm() : ''}</div>` };
     }
     const [title, paragraphs] = INFO[slug];
-    return { title, tab: 'home', html: `<div class="wrap page narrow">${pageBar(title, '#/')}<h1 class="pg-h1">${title}</h1>${paragraphs.map((p) => `<p>${p}</p>`).join('')}${slug === 'contact' ? contactForm() : ''}</div>` };
+    return { title, tab: 'account', html: `<div class="wrap page narrow">${pageBar(title, '#/')}<h1 class="pg-h1">${title}</h1>${paragraphs.map((p) => `<p>${p}</p>`).join('')}${slug === 'contact' ? contactForm() : ''}</div>` };
   }
 
   /* The offer card: small label, framed picture, headline, code line, bold line, one button. */

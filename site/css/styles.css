@@ -2517,3 +2517,10 @@ button.me-row { text-align: left; cursor: pointer; font-family: inherit; }
 .welcome-feedback { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; margin-top: 12px; font-size: var(--fs-sm); color: var(--ink-deep); text-decoration: none; }
 .welcome-feedback .icon { width: 18px; height: 18px; color: var(--brass); }
 .welcome-feedback span { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Phone audit fixes: the review prompt on an order uses the site's hairline, the "New" tag is readable, and the author link is easy to tap. */
+.review-prompt { border-color: var(--rule); }
+.card-new { font-size: 11px; }
+@media (max-width: 719px) {
+  .buy .by a { display: inline-flex; align-items: center; min-height: 40px; }
+}
