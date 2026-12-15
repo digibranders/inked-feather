@@ -1404,7 +1404,7 @@
   const finder = root.IFSearch.init(runSearch);
   root.IFReader.bind();
   navigate();
-  reveal(document.querySelector('.footer'), '.footer-cta, .footer-card');
+  /* The footer stays put as you scroll to it: no slide-in. */
   updateCount();
   updateFavCount();
   scheduleOffer();
