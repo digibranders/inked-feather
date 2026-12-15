@@ -798,7 +798,7 @@
   }
 
   /* Under the buy button: the terms line and the payment methods that are accepted. */
-  const payMethods = () => `<p class="bag-terms">By continuing, you accept our <a href="#/info/terms">Terms and Conditions</a> and <a href="#/info/privacy">Privacy Policy</a>.</p>
+  const payMethods = () => `<p class="bag-terms">By continuing, you accept our <a href="#/info/terms">Terms<span class="terms-long"> and Conditions</span></a> and <a href="#/info/privacy">Privacy Policy</a>.</p>
     <h3 class="bag-pay-title">Available payment methods</h3>
     <ul class="bag-pay" aria-label="UPI, Visa, Mastercard, RuPay and cash on delivery"><li><img src="assets/pay/visa.svg" alt="Visa" height="14"></li><li><img src="assets/pay/mastercard.svg" alt="Mastercard" height="22"></li><li><img src="assets/pay/upi.svg" alt="UPI" height="20"></li><li><img src="assets/pay/rupay.svg" alt="RuPay" height="16"></li><li class="bag-cod" title="Cash on delivery"><img src="assets/pay/cod.png" alt="Cash on delivery" width="240" height="240" loading="lazy"></li></ul>`;
 
@@ -1023,6 +1023,7 @@
   };
   const meIcon = (name) => `<svg class="me-ico" viewBox="0 0 24 24" aria-hidden="true">${ME_ICONS[name]}</svg>`;
   const meRow = (href, mark, label, note = '') => `<a class="me-row" href="${href}">${mark}<span>${label}${note ? `<small>${note}</small>` : ''}</span><i class="me-chevron" aria-hidden="true"></i></a>`;
+  const meAction = (action, mark, label, note = '') => `<button type="button" class="me-row" data-action="${action}">${mark}<span>${label}${note ? `<small>${note}</small>` : ''}</span><i class="me-chevron" aria-hidden="true"></i></button>`;
   const meMore = (mark, label, links) => `<details class="me-more"><summary class="me-row">${mark}<span>${label}</span><i class="me-chevron" aria-hidden="true"></i></summary>
       <ul>${links.map(([href, text]) => `<li><a href="${href}">${text}</a></li>`).join('')}</ul></details>`;
 
@@ -1074,6 +1075,7 @@
       </div>
       <div class="me-card">
         ${meRow('#/info/faqs', icon('headset'), 'Help centre')}
+        ${meAction('open-feedback', icon('chat'), 'Share your feedback')}
         ${meRow('#/info/about', icon('info'), 'About us')}
         ${meMore(icon('document'), 'Legal and policies', [['#/info/terms', 'Terms of service'], ['#/info/privacy', 'Privacy policy'], ['#/info/returns', 'Returns and cancellations'], ['#/info/cookies', 'Cookie policy'], ['#/info/contact', 'Contact us']])}
       </div>
@@ -1096,6 +1098,7 @@
           <li>${icon('swap')}<span>Easy returns on printed books</span></li>
           <li>${icon('money')}<span>Pay on delivery, or by UPI and card</span></li>
         </ul>
+        <button type="button" class="link welcome-feedback" data-action="open-feedback">${icon('chat')}<span>Share your feedback</span></button>
       </section>`;
     return { title: 'Account', tab: 'account', html: `<div class="wrap page narrow${phone ? '' : ' page-welcome'}"><h1>Account</h1>${body}</div>` };
   }
