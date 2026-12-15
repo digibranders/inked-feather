@@ -5,6 +5,7 @@
   const U = root.IFUI;
   const V = root.IFViews;
   const { state } = U;
+  const api = root.IFApi;
 
   const $ = (selector) => document.querySelector(selector);
   const main = $('#main');
@@ -35,6 +36,53 @@
     buybar.inert = !show;
   }
 
+  const apiMessage = (error) => (error && error.message) || 'Something went wrong. Please try again.';
+
+  /* Pages that need data from the API load it first, so each view stays a plain function of state. */
+  let routeTicket = 0;
+  async function loadRoute() {
+    const [page = '', id = ''] = location.hash.replace(/^#\/?/, '').split('/');
+    try {
+      const me = await api.auth.me();
+      state.session.phone = me.phone || '';
+      state.session.email = me.email || '';
+      if (page === 'book' && D.bookById(id)) {
+        const [feedback, gate] = await Promise.all([api.reviews.list(id), api.reviews.eligibility(id)]);
+        state.feedback[id] = feedback;
+        state.eligibility[id] = gate;
+      }
+      if (page === 'orders' || page === 'account') state.myOrders = (state.session.phone || state.session.email) ? await api.orders.list() : null;
+      if (page === 'orders' || page === 'order') state.returns = await api.returns.overview();
+      if (page === 'library' || page === 'account') state.library = (state.session.phone || state.session.email) ? await api.library.list() : null;
+      if (page === 'orders' && state.myOrders) {
+        /* Which of the books ordered can still be reviewed, so each order can offer the button. */
+        const ids = [...new Set(state.myOrders.flatMap((o) => o.lines.map((l) => l.bookId)))];
+        const gates = await Promise.all(ids.map((bookId) => api.reviews.eligibility(bookId)));
+        ids.forEach((bookId, i) => { state.eligibility[bookId] = gates[i]; });
+      }
+      if (['profile', 'account', 'checkout'].includes(page)) {
+        state.profile = (state.session.phone || state.session.email) ? await api.profile.get() : null;
+        const saved = page === 'checkout' && state.profile && state.profile.addresses.find((a) => a.isDefault);
+        if (saved) state.pincode = saved.pincode;
+      }
+      if (page === 'order') {
+        state.orderView = null;
+        state.orderError = '';
+        try {
+          state.orderView = await api.orders.get(id);
+          const gates = await Promise.all(state.orderView.lines.map((l) => api.reviews.eligibility(l.bookId)));
+          state.orderView.lines.forEach((l, i) => { state.eligibility[l.bookId] = gates[i]; });
+        } catch (error) { state.orderError = apiMessage(error); }
+      }
+    } catch { /* the page falls back to sample data */ }
+  }
+
+  async function navigate({ keepPlace = false } = {}) {
+    const ticket = ++routeTicket;
+    await loadRoute();
+    if (ticket === routeTicket) render({ keepPlace });
+  }
+
   function resolve() {
     const [page = '', id = '', section = ''] = location.hash.replace(/^#\/?/, '').split('/');
     const isReviewPage = page === 'book' && section === 'reviews';
@@ -43,7 +91,7 @@
       '': V.home, books: V.books, book: () => (isReviewPage
         ? V.reviews(id, state.reviews.rating, state.reviews.sort)
         : section ? V.notFound() : V.book(id, chosenFormat[id])),
-      checkout: V.checkout, orders: V.orders, order: () => V.track(id), info: () => V.info(id), author: () => V.author(id), authors: V.authors,
+      checkout: V.checkout, cart: V.cartPage, orders: V.orders, library: V.library, account: V.account, profile: V.profile, order: () => V.track(id), info: () => V.info(id), author: () => V.author(id), authors: V.authors,
     };
     return (routes[page] || V.notFound)();
   }
@@ -74,6 +122,7 @@
 
   /* keepPlace: re-render in place (a format or pincode change) without jumping to the top. */
   function render({ keepPlace = false } = {}) {
+    U.persist();
     if (cleanup) cleanup();
     document.body.removeAttribute('data-hero-detail');
     const view = resolve();
@@ -94,6 +143,7 @@
   }
 
   function updateCount() {
+    U.persist();
     const count = state.cart.reduce((sum, l) => sum + l.qty, 0);
     document.querySelectorAll('[data-count]').forEach((el) => {
       el.textContent = count;
@@ -101,8 +151,15 @@
     });
   }
 
+  /* The top-bar heart is filled whenever at least one book is saved. */
+  function fillFavHeart() {
+    const filled = state.favourites.length > 0;
+    document.querySelectorAll('.fav-btn').forEach((btn) => btn.classList.toggle('has-saved', filled));
+  }
+
   function updateFavCount() {
     const count = state.favourites.length;
+    fillFavHeart();
     document.querySelectorAll('[data-fav-count]').forEach((el) => {
       el.textContent = count;
       el.hidden = count === 0;
@@ -114,16 +171,67 @@
     return page === 'book' ? id : '';
   };
 
-  const showCart = () => U.openSheet('Your cart', V.cartLines());
-  const showFavourites = () => U.openSheet('Favourites', V.favouritesLines(currentBookId()));
+  /* On desktop and tablet the bag is a page of its own; on phones it stays a full-height sheet. */
+  const bagIsPage = () => !root.matchMedia('(max-width: 719px)').matches;
+  const showCart = () => {
+    if (!bagIsPage()) { U.openSheet('Your cart', V.cartLines(), { full: true }); return; }
+    if (location.hash === '#/cart') render({ keepPlace: true });
+    else location.hash = '#/cart';
+  };
+  const showFavourites = () => U.openSheet('Favourites', V.favouritesLines(currentBookId(), chosenFormat));
 
-  function toggleFav(bookId) {
+  /* A heart leaps from the Save button in an arc and lands on the heart in the top bar.
+     `onLand` runs when it arrives, or straight away when there is nothing to animate. */
+  function flyToFavourites(source, onLand) {
+    const target = [...document.querySelectorAll('.fav-btn')].find((el) => el.getClientRects().length);
+    if (calm || !target || !source.animate) {
+      onLand();
+      return;
+    }
+    const centre = (el) => {
+      const box = el.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    };
+    const from = centre(source.querySelector('.icon') || source);
+    const to = centre(target);
+    /* The high point of the arc: above both ends, but never off the top of the screen. */
+    const peak = { x: from.x + (to.x - from.x) * 0.35, y: Math.max(8, Math.min(from.y, to.y) - 90) };
+    const along = (t, a, b, c) => (1 - t) ** 2 * a + 2 * (1 - t) * t * b + t ** 2 * c;
+    const frames = Array.from({ length: 25 }, (_, i) => {
+      const t = i / 24;
+      const scale = 1 + Math.sin(t * Math.PI) * 0.9 - t * 0.2;
+      return { transform: `translate(${along(t, from.x, peak.x, to.x)}px, ${along(t, from.y, peak.y, to.y)}px) translate(-50%, -50%) scale(${scale}) rotate(${Math.sin(t * Math.PI) * -18}deg)` };
+    });
+    const heart = document.createElement('span');
+    heart.className = 'fav-flyer';
+    heart.setAttribute('aria-hidden', 'true');
+    heart.innerHTML = U.icon('heart');
+    document.body.append(heart);
+    heart.animate(frames, { duration: 750, easing: 'cubic-bezier(.45, .05, .35, 1)', fill: 'forwards' }).finished
+      .catch(() => {}) /* a cancelled flight still has to land */
+      .then(() => {
+        heart.remove();
+        onLand();
+        target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.35)' }, { transform: 'scale(.92)' }, { transform: 'scale(1)' }], { duration: 420, easing: 'ease-out' });
+      });
+  }
+
+  /* The heart arrives: it fills first, then the number follows. */
+  const FILL_BEFORE_COUNT_MS = 300;
+  function landFavourite() {
+    fillFavHeart();
+    setTimeout(updateFavCount, FILL_BEFORE_COUNT_MS);
+  }
+
+  function toggleFav(bookId, source) {
     const idx = state.favourites.indexOf(bookId);
     if (idx >= 0) state.favourites.splice(idx, 1);
     else state.favourites.unshift(bookId);
     try { localStorage.setItem('if-favourites', JSON.stringify(state.favourites)); } catch { /* ignore */ }
-    updateFavCount();
     const saved = state.favourites.includes(bookId);
+    /* The count changes as the heart lands, so it reads as the heart arriving. */
+    if (saved && source) flyToFavourites(source, landFavourite);
+    else updateFavCount();
     document.querySelectorAll(`[data-action="toggle-fav"][data-book="${bookId}"]`).forEach((btn) => {
       if (btn.classList.contains('action-pill')) {
         btn.setAttribute('aria-pressed', String(saved));
@@ -135,6 +243,7 @@
   }
 
   function runSearch(query, chosen = {}) {
+    if (query) api.searches.record(query, root.IFSearch.countFor(query));
     Object.assign(state.filters, {
       query, genre: 'All', format: 'all',
       genres: [...(chosen.genres || [])], formats: [...(chosen.formats || [])], authors: [...(chosen.authors || [])],
@@ -147,8 +256,8 @@
 
   function cartChanged() {
     updateCount();
-    if ($('#sheet').open) showCart();
-    if (location.hash === '#/checkout') render({ keepPlace: true });
+    if ($('#sheet').open) U.openSheet('Your cart', V.cartLines(), { full: true });
+    if (location.hash === '#/checkout' || location.hash === '#/cart') render({ keepPlace: true });
   }
 
   function add(bookId, format, openCart = true) {
@@ -157,7 +266,26 @@
     else if (format === 'ebook') U.toast('That e-book is already in your cart.');
     else line.qty = Math.min(10, line.qty + 1);
     updateCount();
-    if (openCart) showCart();
+    if (openCart && !(format === 'ebook' && line)) showAdded();
+  }
+
+  /* A green pill at the top, "Added to cart", with a button to open the cart. It goes by itself after a few seconds. */
+  let addedTimer = 0;
+  function showAdded() {
+    const box = document.getElementById('added');
+    box.innerHTML = `<span class="added-mark">${U.icon('check')}</span><span class="added-text">Added to cart</span>
+      <button type="button" class="added-go" data-action="added-view">View cart</button>
+      <button type="button" class="added-x" data-action="added-close" aria-label="Dismiss">${U.icon('close')}</button>`;
+    box.hidden = false;
+    requestAnimationFrame(() => box.classList.add('show'));
+    clearTimeout(addedTimer);
+    addedTimer = setTimeout(hideAdded, 5000);
+  }
+  function hideAdded() {
+    const box = document.getElementById('added');
+    clearTimeout(addedTimer);
+    box.classList.remove('show');
+    setTimeout(() => { if (!box.classList.contains('show')) box.hidden = true; }, 250);
   }
 
   const offerBox = $('#offer');
@@ -261,34 +389,62 @@
       location.hash = '#/books';
       U.toast(`${D.OFFER.code} applied. It comes off at checkout.`);
     },
-    'apply-coupon': () => {
-      const input = $('#coupon-code');
-      const code = input?.value.trim().toUpper();
-      if (code === D.OFFER.code) {
-        state.coupon = D.OFFER.code;
-        $('#summary').innerHTML = V.summaryHtml();
-        U.toast(`${D.OFFER.code} applied.`);
-      } else if (code) {
+    /* The promo code line on the bag page: try the code, keep the line open so the answer is seen, and show the new total. */
+    'bag-coupon': async () => {
+      const code = ($('#bag-coupon')?.value || '').trim();
+      state.promoOpen = true;
+      if (!code) { U.toast('Enter a promo code.'); return; }
+      const quote = await api.price({ lines: U.chosen(), coupon: code });
+      state.coupon = quote.coupon.status === 'applied' ? quote.coupon.code : state.coupon;
+      U.toast(quote.coupon.status === 'applied' ? `${quote.coupon.code} applied.` : (quote.coupon.message || 'That discount code is not valid.'));
+      cartChanged();
+    },
+    'bag-coupon-remove': () => { state.coupon = ''; state.promoOpen = false; cartChanged(); },
+    'apply-coupon': async () => {
+      const code = ($('#coupon-code')?.value || '').trim();
+      if (!U.chosen().length) return;
+      if (!code) {
         state.coupon = '';
-        $('#summary').innerHTML = V.summaryHtml();
-        U.toast('That discount code is not valid.');
       } else {
-        state.coupon = '';
-        $('#summary').innerHTML = V.summaryHtml();
+        const quote = await api.price({ lines: U.chosen(), coupon: code });
+        state.coupon = quote.coupon.code;
+        U.toast(quote.coupon.status === 'applied' ? `${quote.coupon.code} applied.` : (quote.coupon.message || 'That discount code is not valid.'));
       }
+      U.persist();
+      $('#summary').innerHTML = V.summaryHtml();
     },
     add: (el) => add(el.dataset.book, el.dataset.format),
     'buy-now': (el) => {
       add(el.dataset.book, el.dataset.format, false);
+      if (!gateCheckout()) location.hash = '#/checkout';
+    },
+    'continue-guest': () => {
+      guestOk = true;
+      signin.then = '';
+      U.closeSheet();
       location.hash = '#/checkout';
     },
-    'go-back': () => {
+    'go-back': (el) => {
+      const form = $('[data-form="checkout"]');
+      if (form && form.dataset.step === 'pay') {
+        form.dataset.step = 'review';
+        root.scrollTo(0, 0);
+        return;
+      }
       if (history.length > 1) history.back();
-      else location.hash = '#/books';
+      else location.hash = el.dataset.fallback || '#/books';
     },
     'open-cart': showCart,
+    'added-view': () => { hideAdded(); showCart(); },
+    'added-close': hideAdded,
     'open-favourites': showFavourites,
-    'toggle-fav': (el) => toggleFav(el.dataset.book),
+    'fav-add': (el) => {
+      const book = D.bookById(el.dataset.book);
+      add(el.dataset.book, el.dataset.format, false);
+      if (book) U.toast(`${book.title} is in your cart.`);
+      showFavourites();
+    },
+    'toggle-fav': (el) => toggleFav(el.dataset.book, el.classList.contains('action-pill') ? el : null),
     similar: () => {
       const next = main.querySelector('.product ~ .block');
       if (next) next.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -332,6 +488,24 @@
       line.qty = Math.max(1, Math.min(10, line.qty + Number(el.dataset.delta)));
       cartChanged();
     },
+    'toggle-line': (el) => {
+      const line = state.cart[Number(el.dataset.index)];
+      if (!line) return;
+      if (el.checked) delete line.selected; else line.selected = false;
+      cartChanged();
+    },
+    'toggle-all': (el) => {
+      state.cart.forEach((l) => { if (el.checked) delete l.selected; else l.selected = false; });
+      cartChanged();
+    },
+    /* Moves a book from the cart to the saved books, so it is kept but no longer counted. */
+    'save-for-later': (el) => {
+      const [line] = state.cart.splice(Number(el.dataset.index), 1);
+      if (!line) return;
+      if (!state.favourites.includes(line.bookId)) toggleFav(line.bookId);
+      cartChanged();
+      U.toast('Moved to your saved books.');
+    },
     remove: (el) => {
       state.cart.splice(Number(el.dataset.index), 1);
       cartChanged();
@@ -374,6 +548,191 @@
       render({ keepPlace: true });
       main.querySelector(`[data-action="review-filter"][data-rating="${rating}"]`)?.focus({ preventScroll: true });
     },
+    'open-signin': (el) => {
+      if (el.dataset.then !== undefined) signin.then = el.dataset.then;
+      if (el.dataset.mode) signin.mode = el.dataset.mode;
+      showSignIn();
+    },
+    'signin-mode': (el) => {
+      switchSignInMode(el.closest('form'), el.dataset.mode);
+    },
+    'resend-code': (el) => resendCode(el),
+    'sign-out': () => U.openSheet('Sign out?', V.signOutConfirm(), { popup: true }),
+    'confirm-sign-out': async () => {
+      U.closeSheet();
+      await api.auth.signOut();
+      state.session.phone = '';
+      state.session.email = '';
+      state.myOrders = null;
+      U.toast('You are signed out.');
+      await navigate({ keepPlace: true });
+    },
+    'edit-address': (el) => {
+      state.editingAddress = el.dataset.id || 'new';
+      render({ keepPlace: true });
+      $('#f-address')?.focus();
+    },
+    'cancel-address': () => {
+      state.editingAddress = null;
+      render({ keepPlace: true });
+    },
+    'remove-address': async (el) => {
+      if (!el.dataset.armed) {
+        el.dataset.armed = '1';
+        const label = el.querySelector('span');
+        label.textContent = 'Tap again to remove';
+        setTimeout(() => { delete el.dataset.armed; label.textContent = 'Remove'; }, 4000);
+        return;
+      }
+      try {
+        await api.profile.removeAddress(el.dataset.id);
+        U.toast('Address removed.');
+      } catch (error) { U.toast(apiMessage(error)); }
+      await navigate({ keepPlace: true });
+    },
+    /* The seal moves to the new address in place, with no page reload. */
+    'default-address': async (el) => {
+      const address = state.profile?.addresses.find((a) => a.id === el.dataset.id);
+      if (!address) return;
+      el.disabled = true;
+      try {
+        state.profile = await api.profile.saveAddress({ ...address, isDefault: true });
+      } catch (error) {
+        el.disabled = false;
+        U.toast(apiMessage(error));
+        return;
+      }
+      const section = document.querySelector('[aria-labelledby="addresses-title"]');
+      if (!section) return;
+      section.outerHTML = V.addressBook(state.profile);
+      if (calm) return;
+      const card = document.querySelector(`.address-card[data-id="${address.id}"]`);
+      card?.animate([{ backgroundColor: 'var(--paper-deep)' }, { backgroundColor: 'var(--paper)' }], { duration: 700, easing: 'ease-out' });
+      card?.querySelector('.address-default')?.animate(
+        [{ opacity: 0, transform: 'translateY(-6px) scale(.7)' }, { opacity: 1, transform: 'none' }],
+        { duration: 420, easing: 'cubic-bezier(.22, 1, .36, 1)' },
+      );
+      document.querySelectorAll('.address-card').forEach((other) => {
+        if (other !== card) other.querySelector('.address-links')?.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 400 });
+      });
+    },
+    'use-address': (el) => {
+      const address = state.profile?.addresses.find((a) => a.id === el.dataset.id);
+      const form = el.closest('form');
+      if (!address || !form) return;
+      Object.entries({ address: address.line1, address2: address.line2, city: address.city, pincode: address.pincode }).forEach(([name, value]) => {
+        form.elements[name].value = value;
+        showError(form.elements[name], '');
+      });
+      form.querySelectorAll('.address-choice').forEach((choice) => choice.setAttribute('aria-pressed', String(choice === el)));
+      state.pincode = address.pincode;
+      $('#summary').innerHTML = V.summaryHtml();
+      refreshCheckoutPhone(form);
+    },
+    'track-order': (el) => U.openSheet('Track order', V.trackSheet(el.dataset.order)),
+    'orders-filters': () => U.openSheet('Filters', V.orderFilterSheet()),
+    'orders-filter-tab': (el) => {
+      $('#sheet .sheet-body').innerHTML = V.orderFilterSheet(el.dataset.tab);
+    },
+    'orders-filter-clear': () => {
+      state.ordersFilter = { q: '', status: 'all', time: 'all' };
+      const search = $('.od-search input');
+      if (search) search.value = '';
+      refreshOrderList();
+      if ($('#sheet').open) $('#sheet .sheet-body').innerHTML = V.orderFilterSheet();
+    },
+    'orders-filter-done': () => U.closeSheet(),
+    'toggle-offer': () => {
+      state.coupon = state.coupon === D.OFFER.code ? '' : D.OFFER.code;
+      showCart();
+    },
+    'ck-edit': (el) => {
+      const form = el.closest('form');
+      form.dataset.step = 'review';
+      form.classList.add('is-editing');
+      form.querySelector('.ck-fields input')?.focus();
+    },
+    'ck-done': (el) => {
+      const form = el.closest('form');
+      if (!validateDetails(form)) return;
+      form.classList.remove('is-editing');
+      refreshCheckoutPhone(form);
+    },
+    'ck-continue': (el) => {
+      const form = el.closest('form');
+      if (!validateDetails(form)) return;
+      form.classList.remove('is-editing');
+      form.dataset.step = 'pay';
+      refreshCheckoutPhone(form);
+      root.scrollTo(0, 0);
+    },
+    'return-item': (el) => {
+      const order = (state.myOrders || []).find((o) => o.id === el.dataset.order) || state.orderView;
+      if (order) U.openSheet('Return a book', V.returnForm(order, api.RETURN_REASONS));
+    },
+    'return-advance': async (el) => {
+      await api.returns.advance(el.dataset.return);
+      await navigate({ keepPlace: true });
+    },
+    'library-download': async (el) => {
+      try {
+        const file = await api.library.download(el.dataset.book);
+        const link = document.createElement('a');
+        link.href = file.dataUrl || URL.createObjectURL(new Blob([file.content], { type: file.mime }));
+        link.download = file.filename;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      } catch (error) { U.toast(apiMessage(error)); }
+    },
+    'order-pay': (el) => {
+      const order = state.orderView;
+      if (order && order.id === el.dataset.order) openPayment({ orderId: order.id, payment: { amount: order.total, method: order.payment.method } });
+    },
+    'pay-fail': async (el) => {
+      try {
+        await api.payments.gatewayCharge({ orderId: el.dataset.order, outcome: 'fail' });
+      } catch (error) {
+        openPayment(pendingPayment, { error: apiMessage(error) });
+      }
+    },
+    'order-advance': async (el) => {
+      await api.orders.advance(el.dataset.order);
+      await navigate({ keepPlace: true });
+    },
+    'order-cancel': async (el) => {
+      if (!el.dataset.armed) {
+        el.dataset.armed = '1';
+        const label = el.querySelector('span') || el;
+        label.textContent = 'Tap again to cancel';
+        setTimeout(() => { delete el.dataset.armed; label.textContent = 'Cancel order'; }, 4000);
+        return;
+      }
+      try {
+        const cancelled = await api.orders.cancel(el.dataset.order);
+        U.toast(cancelled.refundOwed ? `Your order is cancelled. ${U.money(cancelled.refundOwed)} will go back to your original payment method.` : 'Your order is cancelled.');
+      } catch (error) { U.toast(apiMessage(error)); }
+      await navigate({ keepPlace: true });
+    },
+    'write-review': (el) => openReviewForm(el.dataset.book),
+    /* The form dropdown: shows the choice on its button, keeps it in the hidden input, and closes the list. */
+    'pick-field': (el) => {
+      const box = el.closest('.dropdown');
+      box.querySelector('input[type=hidden]').value = el.dataset.value;
+      box.querySelector('.dropdown-button span').textContent = el.dataset.value;
+      box.querySelectorAll('.dropdown-option').forEach((o) => o.setAttribute('aria-selected', String(o === el)));
+      closeDropdowns();
+      box.querySelector('.dropdown-button').focus({ preventScroll: true });
+    },
+    /* One topic at a time, like the chips in the filter sheet. */
+    'feedback-topic': (el) => {
+      const form = el.closest('form');
+      form.querySelectorAll('[data-action="feedback-topic"]').forEach((c) => c.setAttribute('aria-pressed', String(c === el)));
+      form.elements.topic.value = el.dataset.value;
+      form.querySelector('#e-f-topic').hidden = true;
+    },
+    'open-feedback': () => U.openSheet('Share your feedback', V.feedbackForm(), { popup: true }),
     'open-search': () => finder.open(),
     'pick-genre': (el) => {
       Object.assign(state.filters, { genre: el.dataset.genre, format: 'all', genres: [], formats: [], authors: [], query: '' });
@@ -383,8 +742,46 @@
     },
   };
 
+  const accountToggle = $('[data-account-toggle]');
+  const accountPop = $('#account-pop');
+  const setAccountMenu = (open) => {
+    if (open) accountPop.innerHTML = V.accountMenu();
+    accountPop.hidden = !open;
+    accountToggle.setAttribute('aria-expanded', String(open));
+  };
+  accountToggle.addEventListener('click', () => setAccountMenu(accountPop.hidden));
+  $('.account-menu').addEventListener('focusout', (event) => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setAccountMenu(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || accountPop.hidden) return;
+    setAccountMenu(false);
+    accountToggle.focus();
+  });
+
+  /* A book opened while a format is chosen (E-book, say) starts on that edition, not paperback. */
+  function formatBeingBrowsed(link) {
+    if (link.closest('.finder')) return finder.pickedFormat();
+    if (document.body.dataset.page !== 'books') return '';
+    const { formats, format } = state.filters;
+    if (formats.length === 1) return formats[0];
+    return !formats.length && format !== 'all' ? format : '';
+  }
+
   document.addEventListener('click', (event) => {
     const sheet = $('#sheet');
+    const bookLink = event.target.closest('a[href^="#/book/"]');
+    if (bookLink) {
+      const id = bookLink.getAttribute('href').split('/')[2];
+      const picked = formatBeingBrowsed(bookLink);
+      if (picked && D.bookById(id) && D.bookById(id).prices[picked]) chosenFormat[id] = picked;
+    }
+    if (!event.target.closest('.account-menu')) setAccountMenu(false);
+    else if (event.target.closest('#account-pop a, #account-pop [data-action]')) {
+      /* Close first, so a pop-up opened from here hands focus back to the icon. */
+      setAccountMenu(false);
+      accountToggle.focus();
+    }
     const homeTab = event.target.closest('.tabbar [data-tab="home"]');
     if (homeTab && homeTab.getAttribute('href') === location.hash) {
       const hero = main.querySelector('.shelf-hero');
@@ -392,6 +789,8 @@
       else render();
       return;
     }
+    const toCheckout = event.target.closest('a[href="#/checkout"]');
+    if (toCheckout && gateCheckout()) { event.preventDefault(); return undefined; }
     if (!event.target.closest('.dropdown')) closeDropdowns();
     if (event.target === offerBox) return offerBox.close();
     if (event.target === sheet) return U.closeSheet(); // tap on the dimmed backdrop
@@ -413,6 +812,8 @@
     const soldOut = format !== 'ebook' && D.totalStock(b, format) === 0;
     const note = main.querySelector('.format-note');
     if (note) note.textContent = D.FORMATS[format].note;
+    const ebookInfo = main.querySelector('.ebook-info');
+    if (ebookInfo) ebookInfo.hidden = format !== 'ebook';
     const buyMain = main.querySelector('.buy-main');
     if (buyMain) {
       buyMain.dataset.format = format;
@@ -429,20 +830,58 @@
     }
   });
 
+  /* The orders list redraws in place, so the search box keeps focus while typing. */
+  function refreshOrderList() {
+    const list = $('.od-list');
+    if (list) list.innerHTML = V.orderCards();
+    const filter = $('.od-filter');
+    if (filter) {
+      filter.querySelector('b')?.remove();
+      if (V.filterCount()) filter.insertAdjacentHTML('beforeend', `<b>${V.filterCount()}</b>`);
+    }
+  }
+
   document.addEventListener('input', (event) => {
     const el = event.target;
+    if (el.id === 'si-phone') {
+      const digits = el.value.replace(/\D/g, '').replace(/^91(?=\d{10})/, '').slice(0, 10);
+      el.value = digits.length > 5 ? `${digits.slice(0, 5)} ${digits.slice(5)}` : digits;
+      return;
+    }
+    if (el.id === 'si-code') {
+      el.value = el.value.replace(/\D/g, '').slice(0, 6);
+      paintOtp(el.form);
+      if (el.value.length === 6) el.form.requestSubmit();
+      return;
+    }
+    if (el.matches('.od-search input')) {
+      (state.ordersFilter = state.ordersFilter || { q: '', status: 'all', time: 'all' }).q = el.value;
+      refreshOrderList();
+      return;
+    }
     if (el.dataset.action === 'checkout-pin' && D.isPincode(el.value)) {
       state.pincode = el.value;
       $('#summary').innerHTML = V.summaryHtml();
+      const extra = $('.ck-extra');
+      if (extra) extra.innerHTML = V.checkoutExtras();
     }
   });
 
   document.addEventListener('change', (event) => {
     const el = event.target;
+    if (el.dataset.action === 'toggle-line' || el.dataset.action === 'toggle-all') {
+      actions[el.dataset.action](el);
+      return;
+    }
     if (el.dataset.action === 'review-sort') {
       state.reviews.sort = el.value;
       render({ keepPlace: true });
       main.querySelector('[data-action="review-sort"]')?.focus({ preventScroll: true });
+      return;
+    }
+    if (el.dataset.action === 'orders-filter-set') {
+      state.ordersFilter[el.dataset.group] = el.value;
+      refreshOrderList();
       return;
     }
     if (el.name === 'payment') {
@@ -467,10 +906,70 @@
     return U.toast('This is a mockup, so nothing was sent.');
   }
 
-  function placeOrder(form) {
+  const clearError = (input) => showError(input, '');
+
+  /* ---- checkout and payment ---- */
+  let pendingPayment = null;
+  /* Signing in is by mobile number only, so a remembered email choice is ignored. */
+  const savedMode = () => 'phone';
+  let signin = { then: '', mode: savedMode(), phone: '', email: '', demoCode: '' };
+  /* Checkout asks for an account first. Someone who chooses "Continue as guest" is let through for the rest of the visit. */
+  let guestOk = false;
+  const hasAccount = () => Boolean(state.session.phone || state.session.email);
+  function gateCheckout() {
+    if (hasAccount() || guestOk) return false;
+    U.closeSheet();
+    signin.then = 'checkout';
+    showSignIn();
+    return true;
+  }
+
+  document.getElementById('sheet').addEventListener('close', () => { signin.then = ''; });
+
+  function showSignIn() {
+    U.openSheet('Sign in', V.signInHtml({ mode: signin.mode, guest: signin.then === 'checkout' }), { popup: true });
+    focusSignInField();
+  }
+
+  /* On touch screens the keyboard waits for a tap on the field, so the panel does not jump. */
+  function focusSignInField() {
+    if (!root.matchMedia('(pointer: fine)').matches) return;
+    $(signin.mode === 'email' ? '#si-email' : '#si-phone')?.focus();
+  }
+
+  function switchSignInMode(form, mode) {
+    signin.mode = mode;
+    try { localStorage.setItem('if-signin-mode', mode); } catch { /* the choice is only a convenience */ }
+    form.dataset.mode = mode;
+    form.querySelectorAll('.signin-tab').forEach((tab) => tab.setAttribute('aria-selected', String(tab.dataset.mode === mode)));
+    form.querySelectorAll('[data-signin-field]').forEach((field) => { field.hidden = field.dataset.signinField !== mode; });
+    focusSignInField();
+  }
+
+  function openPayment(placed, options = {}) {
+    pendingPayment = placed;
+    U.openSheet('Pay securely', V.paymentHtml(placed, options));
+    $('#sheet input')?.focus();
+  }
+
+  function finishOrder(orderId) {
+    state.cart = state.cart.filter((l) => l.selected === false);
+    state.cart.forEach((l) => delete l.selected);
+    state.coupon = '';
+    updateCount();
+    U.closeSheet();
+    if (location.hash === `#/order/${orderId}`) navigate();
+    else location.hash = `#/order/${orderId}`;
+  }
+
+  const phoneWidth = () => root.matchMedia('(max-width: 719px)').matches;
+
+  /* Checks the contact and address fields, shows what is wrong beside each, and returns the values, or null. */
+  function validateDetails(form) {
     const checks = {
       name: [(v) => v.length > 1, 'Enter your name.'],
       email: [(v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'Enter an email such as name@example.com.'],
+      phone: [(v) => Boolean(api.normalisePhone(v)), 'Enter a 10-digit Indian mobile number.'],
       address: [(v) => v.length > 5, 'Enter your house, street and area.'],
       city: [(v) => v.length > 1, 'Enter your city.'],
       pincode: [D.isPincode, 'Enter a 6-digit pincode.'],
@@ -485,34 +984,389 @@
       showError(input, ok ? '' : message);
       if (!ok) firstBad = firstBad || input;
     }
-    if (firstBad) return firstBad.focus();
-    if (values.pincode) state.pincode = values.pincode;
-    const lines = state.cart.map((l) => {
-      if (l.format === 'ebook') return { ...l, warehouseId: null, days: 0 };
-      const r = D.route(D.bookById(l.bookId), l.format, state.pincode, l.qty);
-      return { ...l, warehouseId: r.warehouse?.id ?? null, days: r.days };
-    });
-    if (lines.some((l) => l.format !== 'ebook' && !l.warehouseId)) {
-      return U.toast('One title does not have enough stock. Lower its quantity.');
+    if (firstBad) {
+      /* On a phone the fields are tucked away until Change is pressed. */
+      form.classList.add('is-editing');
+      form.dataset.step = 'review';
+      firstBad.focus();
+      return null;
     }
-    const order = {
-      id: `IF-${10481 + state.orders.length}`, lines, email: values.email, city: values.city ?? '',
-      payment: form.elements.payment.value,
-      total: D.subtotal(lines) + D.shippingFor(lines) - D.discountFor(lines, state.coupon),
+    if (values.pincode) state.pincode = values.pincode;
+    return values;
+  }
+
+  /* Phone checkout: the address box and the delivery and price details follow the fields. */
+  function refreshCheckoutPhone(form) {
+    const physical = Boolean(form.elements.address);
+    const read = (name) => (form.elements[name] ? form.elements[name].value.trim() : '');
+    const values = { name: read('name'), email: read('email'), phone: read('phone'), address: read('address'), address2: read('address2'), city: read('city'), pincode: read('pincode') };
+    form.querySelector('.ck-body').innerHTML = V.addressBox(values, physical);
+    form.querySelector('.ck-change').textContent = form.querySelector('.ck-empty') ? 'Add' : 'Change';
+    const extra = form.querySelector('.ck-extra');
+    if (extra) extra.innerHTML = V.checkoutExtras();
+  }
+
+  async function placeOrder(form) {
+    if (phoneWidth() && form.dataset.step === 'review') {
+      actions['ck-continue']({ closest: () => form });
+      return;
+    }
+    const values = validateDetails(form);
+    if (!values) return;
+    const submit = form.querySelector('.checkout-submit');
+    submit.disabled = true;
+    submit.textContent = 'Placing your order…';
+    try {
+      const placed = await api.checkout({
+        lines: U.chosen().map(({ bookId, format, qty }) => ({ bookId, format, qty })),
+        coupon: state.coupon,
+        contact: { name: values.name, email: values.email, phone: values.phone },
+        address: { line1: values.address || '', line2: form.elements.address2 ? form.elements.address2.value : '', city: values.city || '', pincode: values.pincode || '' },
+        paymentMethod: form.elements.payment.value,
+      });
+      if (form.elements.remember?.checked) {
+        await api.profile.remember({
+          name: values.name, email: values.email, phone: values.phone,
+          address: values.address ? { line1: values.address, line2: form.elements.address2.value, city: values.city, pincode: values.pincode } : null,
+        }).catch(() => U.toast('Your order is placed, but we could not save these details.'));
+      }
+      if (placed.payment) openPayment(placed); else finishOrder(placed.orderId);
+    } catch (error) {
+      const fields = (error && error.fields) || {};
+      let first = null;
+      Object.entries(fields).forEach(([name, message]) => {
+        const input = form.elements[name];
+        if (input && input.closest('.field')) {
+          showError(input, message);
+          first = first || input;
+        } else if (name === 'payment') {
+          const note = $('#e-payment');
+          if (note) { note.textContent = message; note.hidden = false; }
+        }
+      });
+      if (first) first.focus(); else U.toast(apiMessage(error));
+    } finally {
+      submit.disabled = false;
+      submit.textContent = 'Place order';
+    }
+  }
+
+  async function payNow(form) {
+    const checks = form.elements.upi
+      ? { upi: [(v) => /^[\w.-]{2,}@[a-z]{2,}$/i.test(v), 'Enter a UPI ID such as name@bank.'] }
+      : {
+        card: [(v) => /^\d{13,19}$/.test(v.replace(/\s/g, '')), 'Enter the card number.'],
+        expiry: [(v) => /^(0[1-9]|1[0-2])\/\d{2}$/.test(v), 'Use MM/YY.'],
+        cvv: [(v) => /^\d{3,4}$/.test(v), 'Enter the 3 or 4 digit code.'],
+      };
+    let bad = null;
+    for (const [name, [valid, message]] of Object.entries(checks)) {
+      const input = form.elements[name];
+      const ok = valid(input.value.trim());
+      showError(input, ok ? '' : message);
+      if (!ok) bad = bad || input;
+    }
+    if (bad) { bad.focus(); return; }
+    const orderId = form.dataset.order;
+    const button = form.querySelector('.gateway-pay');
+    button.disabled = true;
+    button.textContent = 'Paying…';
+    try {
+      const charge = await api.payments.gatewayCharge({ orderId });
+      await api.payments.verify(charge);
+      finishOrder(orderId);
+    } catch (error) {
+      openPayment(pendingPayment, { error: apiMessage(error) });
+    }
+  }
+
+  /* ---- profile ---- */
+  /* Sends a profile form, shows what the server refused beside each field, then redraws the page. */
+  async function submitProfileForm(form, send, done) {
+    const button = form.querySelector('button[type=submit]');
+    const inputs = [...form.querySelectorAll('.field input')];
+    inputs.forEach(clearError);
+    button.disabled = true;
+    try {
+      await send(Object.fromEntries(inputs.map((input) => [input.name, input.value.trim()])));
+      state.editingAddress = null;
+      await navigate({ keepPlace: true });
+      U.toast(done);
+    } catch (error) {
+      button.disabled = false;
+      const fields = (error && error.fields) || {};
+      const bad = inputs.filter((input) => fields[input.name]);
+      bad.forEach((input) => showError(input, fields[input.name]));
+      if (bad.length) bad[0].focus(); else U.toast(apiMessage(error));
+    }
+  }
+
+  const saveProfile = (form) => submitProfileForm(form, (values) => api.profile.update(values), 'Profile saved.');
+  const saveAddress = (form) => submitProfileForm(form, (values) => api.profile.saveAddress({
+    id: form.dataset.id || undefined, line1: values.address, line2: values.address2, city: values.city,
+    pincode: values.pincode, isDefault: form.elements.isDefault.checked,
+  }), 'Address saved.');
+
+  /* ---- returns ---- */
+  async function postReturn(form) {
+    const button = form.querySelector('button[type=submit]');
+    const reason = (form.querySelector('input[name=reason]:checked') || {}).value || '';
+    button.disabled = true;
+    ['#e-ret-reason', '#e-ret-note'].forEach((id) => { const note = $(id); if (note) note.hidden = true; });
+    try {
+      await api.returns.request({ orderId: form.dataset.order, bookId: form.elements.book.value, reason, note: form.elements.note.value });
+      U.closeSheet();
+      await navigate({ keepPlace: true });
+      U.toast('Return requested. We will email you the next steps.');
+    } catch (error) {
+      button.disabled = false;
+      const fields = (error && error.fields) || {};
+      Object.entries(fields).forEach(([name, message]) => {
+        const note = $(`#e-ret-${name}`);
+        if (note) { note.textContent = message; note.hidden = false; }
+      });
+      if (!Object.keys(fields).length) U.toast(apiMessage(error));
+    }
+  }
+
+  /* ---- phone sign-in ---- */
+  /* The six boxes only show what is in the one real field underneath, so autofill and paste work as usual. */
+  function paintOtp(form) {
+    const otp = form && form.querySelector('[data-otp]');
+    if (!otp) return;
+    const value = form.elements.code.value;
+    const focused = document.activeElement === form.elements.code;
+    otp.querySelectorAll('.otp-cell').forEach((cell, i) => {
+      const digit = value[i] || '';
+      const had = cell.textContent;
+      cell.textContent = digit;
+      cell.classList.toggle('is-filled', Boolean(digit));
+      cell.classList.toggle('is-active', focused && i === Math.min(value.length, 5));
+      if (digit && digit !== had && !calm) cell.animate([{ transform: 'translateY(6px) scale(.8)', opacity: 0.2 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+    });
+  }
+
+  document.addEventListener('focusin', (event) => { if (event.target.id === 'si-code') paintOtp(event.target.form); });
+  document.addEventListener('focusout', (event) => { if (event.target.id === 'si-code') paintOtp(event.target.form); });
+
+  /* The code step: a countdown before a new code can be asked for, and the phone's own code reading when it can. */
+  let resendTimer = 0;
+  let codeReader = null;
+
+  function stopCodeHelpers() {
+    clearInterval(resendTimer);
+    resendTimer = 0;
+    if (codeReader) codeReader.abort();
+    codeReader = null;
+  }
+
+  function startResendTimer(seconds) {
+    stopCodeHelpers();
+    let left = seconds;
+    const paint = () => {
+      const box = $('[data-resend]');
+      if (!box) { stopCodeHelpers(); return; }
+      const again = box.querySelector('[data-action="resend-code"]');
+      const text = box.querySelector('[data-resend-text]');
+      const status = box.querySelector('[data-resend-status]');
+      again.hidden = left > 0;
+      text.hidden = left <= 0;
+      const b = text.querySelector('b');
+      if (b) b.textContent = `0:${String(Math.max(left, 0)).padStart(2, '0')}`;
+      /* The ring empties as the wait runs down. */
+      const bar = text.querySelector('.bar');
+      if (bar) bar.style.strokeDashoffset = String(50.27 * (1 - left / seconds));
+      /* A screen reader hears about the wait once, and again when it ends, not every second. */
+      if (status && (left === seconds || left <= 0)) status.textContent = left > 0 ? `You can ask for a new code in ${seconds} seconds.` : 'You can ask for a new code now.';
     };
-    state.orders.unshift(order);
-    state.cart = [];
-    state.coupon = '';
-    updateCount();
-    location.hash = `#/order/${order.id}`;
-    return undefined;
+    paint();
+    if (left <= 0) return;
+    resendTimer = setInterval(() => {
+      left -= 1;
+      paint();
+      if (left <= 0) clearInterval(resendTimer);
+    }, 1000);
+  }
+
+  /* Android Chrome can hand over a code from an SMS that names this site. Elsewhere this quietly does nothing. */
+  function readCodeFromSms(form) {
+    if (!('OTPCredential' in root) || !navigator.credentials) return;
+    codeReader = new AbortController();
+    navigator.credentials.get({ otp: { transport: ['sms'] }, signal: codeReader.signal })
+      .then((otp) => {
+        if (!otp || !form.isConnected) return;
+        form.elements.code.value = String(otp.code).replace(/\D/g, '').slice(0, 6);
+        paintOtp(form);
+        form.requestSubmit();
+      })
+      .catch(() => {});
+  }
+
+  function showCodeStep(mode, resendIn) {
+    U.openSheet('Enter your code', V.signInHtml({ step: 'code', mode, phone: signin.phone, email: signin.email, demoCode: signin.demoCode, resendIn }), { popup: true });
+    const form = $('[data-form="signin-code"]');
+    startResendTimer(resendIn);
+    $('#si-code')?.focus();
+    paintOtp(form);
+    if (form) readCodeFromSms(form);
+  }
+
+  async function sendCode(form) {
+    const mode = form.dataset.mode === 'email' ? 'email' : 'phone';
+    const input = form.elements[mode];
+    const button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    button.textContent = 'Sending code…';
+    try {
+      const sent = await api.auth.sendOtp(input.value);
+      signin.mode = mode;
+      signin.phone = mode === 'phone' ? api.normalisePhone(input.value) : '';
+      signin.email = mode === 'email' ? api.normaliseEmail(input.value) : '';
+      signin.demoCode = sent.demoCode;
+      showCodeStep(mode, sent.resendIn);
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = 'Send code';
+      if (error && error.code === 'too_soon') {
+        /* The last code for this number is still good, so go straight to entering it. */
+        signin.mode = mode;
+        signin.phone = mode === 'phone' ? api.normalisePhone(input.value) : '';
+        signin.email = mode === 'email' ? api.normaliseEmail(input.value) : '';
+        signin.demoCode = api.DEMO_OTP;
+        showCodeStep(mode, error.retryIn);
+        U.toast('We already sent a code. Use that one, or wait to ask for another.');
+        return;
+      }
+      showError(input, apiMessage(error));
+      input.focus();
+    }
+  }
+
+  async function resendCode(el) {
+    const form = el.closest('form');
+    el.disabled = true;
+    try {
+      const sent = await api.auth.sendOtp(signin.mode === 'email' ? signin.email : signin.phone);
+      signin.demoCode = sent.demoCode;
+      form.elements.code.value = '';
+      paintOtp(form);
+      showError(form.elements.code, '');
+      startResendTimer(sent.resendIn);
+      U.toast('A new code is on its way.');
+      form.elements.code.focus();
+    } catch (error) {
+      if (error && error.retryIn) startResendTimer(error.retryIn);
+      showError(form.elements.code, apiMessage(error));
+    } finally {
+      el.disabled = false;
+    }
+  }
+
+  async function verifyCode(form) {
+    const input = form.elements.code;
+    const button = form.querySelector('button[type=submit]');
+    if (form.dataset.busy) return;
+    form.dataset.busy = '1';
+    const then = signin.then;
+    button.disabled = true;
+    button.textContent = 'Verifying…';
+    try {
+      await api.auth.verify({ ...(signin.mode === 'email' ? { email: signin.email } : { phone: signin.phone }), code: input.value });
+      stopCodeHelpers();
+      form.querySelector('[data-otp]')?.classList.add('is-ok');
+      if (!calm) await new Promise((resolve) => { setTimeout(resolve, 520); });
+      U.closeSheet();
+      U.toast('You are signed in.');
+      await navigate({ keepPlace: true });
+      if (then === 'checkout') { signin.then = ''; location.hash = '#/checkout'; return; }
+      if (then.startsWith('review:')) {
+        const id = then.slice(7);
+        if (state.eligibility[id] && state.eligibility[id].state === 'eligible') openReviewForm(id);
+      }
+    } catch (error) {
+      delete form.dataset.busy;
+      button.disabled = false;
+      button.textContent = 'Verify and sign in';
+      /* A wrong code is cleared, so the next try starts fresh. */
+      input.value = '';
+      showError(input, apiMessage(error));
+      const otp = form.querySelector('[data-otp]');
+      otp?.classList.add('is-error');
+      otp?.animate?.([{ transform: 'translateX(0)' }, { transform: 'translateX(-9px)' }, { transform: 'translateX(9px)' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(0)' }], { duration: 340 });
+      setTimeout(() => otp?.classList.remove('is-error'), 900);
+      input.focus();
+      paintOtp(form);
+    }
+  }
+
+  /* ---- reviews: only for people who bought the book ---- */
+  function openReviewForm(bookId) {
+    const book = D.bookById(bookId);
+    if (book) U.openSheet('Write a review', V.reviewForm(book));
+  }
+
+  async function postReview(form) {
+    const bookId = form.dataset.book;
+    const rating = Number((form.querySelector('input[name=rating]:checked') || {}).value || 0);
+    const button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    try {
+      await api.reviews.create({ bookId, rating, title: form.elements.title.value, text: form.elements.text.value });
+      U.closeSheet();
+      await navigate({ keepPlace: true });
+      U.toast('Thank you. Your review is live.');
+    } catch (error) {
+      button.disabled = false;
+      const fields = (error && error.fields) || {};
+      Object.entries(fields).forEach(([name, message]) => {
+        const note = $(`#e-r-${name}`);
+        if (note) { note.textContent = message; note.hidden = false; }
+      });
+      if (!Object.keys(fields).length) U.toast(apiMessage(error));
+    }
+  }
+
+  async function postFeedback(form) {
+    const rating = Number((form.querySelector('input[name=rating]:checked') || {}).value || 0);
+    const names = ['rating', 'topic', 'text', 'email'];
+    names.forEach((n) => { const slot = form.querySelector(`#e-f-${n}`); if (slot) slot.hidden = true; });
+    const button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    try {
+      await api.feedback.send({ rating, topic: form.elements.topic.value, text: form.elements.text.value, email: form.elements.email.value, page: location.hash || '#/' });
+      U.closeSheet();
+      U.toast('Thank you. Your feedback has been sent.');
+    } catch (error) {
+      button.disabled = false;
+      const fields = (error && error.fields) || {};
+      Object.entries(fields).forEach(([n, message]) => { const slot = form.querySelector(`#e-f-${n}`); if (slot) { slot.textContent = message; slot.hidden = false; } });
+      if (!Object.keys(fields).length) U.toast(apiMessage(error));
+    }
+  }
+
+  async function postMessage(form) {
+    const names = ['name', 'email', 'topic', 'text'];
+    names.forEach((n) => { const slot = form.querySelector(`#e-c-${n}`); if (slot) slot.hidden = true; });
+    const button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    try {
+      await api.contact.send(Object.fromEntries(names.map((n) => [n, form.elements[n].value])));
+      form.innerHTML = '<h2 class="pg-h2">Thank you</h2><p>We have your message and will reply by email.</p>';
+    } catch (error) {
+      button.disabled = false;
+      const fields = (error && error.fields) || {};
+      Object.entries(fields).forEach(([n, message]) => { const slot = form.querySelector(`#e-c-${n}`); if (slot) { slot.textContent = message; slot.hidden = false; } });
+      if (!Object.keys(fields).length) U.toast(apiMessage(error));
+    }
   }
 
   document.addEventListener('submit', (event) => {
     event.preventDefault();
     const form = event.target;
-    if (form.dataset.form === 'checkout') placeOrder(form);
-    if (form.dataset.form === 'news') subscribe(form);
+    const handlers = {
+      checkout: placeOrder, news: subscribe, gateway: payNow, 'signin-phone': sendCode, 'signin-code': verifyCode, review: postReview, contact: postMessage, feedback: postFeedback, profile: saveProfile, address: saveAddress, return: postReturn,
+    };
+    handlers[form.dataset.form]?.(form);
   });
 
   /* The top bar steps aside while reading down and returns on the first scroll up. */
@@ -527,25 +1381,29 @@
     const y = root.scrollY;
     syncTabbar();
     if (Math.abs(y - lastY) < 6) return;
+    setAccountMenu(false);
     $('#topbar').classList.toggle('hidden', document.body.dataset.page !== 'book' && y > lastY && y > 120);
     lastY = y;
   }, { passive: true });
   root.addEventListener('resize', syncBuybar, { passive: true });
 
   root.addEventListener('hashchange', () => {
+    state.editingAddress = null;
+    setAccountMenu(false);
     U.closeSheet();
     root.IFReader.close();
     $('#topbar').classList.remove('hidden');
-    render();
-    main.focus({ preventScroll: true });
-    scheduleOffer();
+    navigate().then(() => {
+      main.focus({ preventScroll: true });
+      scheduleOffer();
+    });
   });
 
   document.querySelectorAll('[data-icon]').forEach((el) => el.insertAdjacentHTML('afterbegin', U.icon(el.dataset.icon)));
   $('[data-header-search]').innerHTML = root.IFSearch.triggerHtml();
   const finder = root.IFSearch.init(runSearch);
   root.IFReader.bind();
-  render();
+  navigate();
   reveal(document.querySelector('.footer'), '.footer-cta, .footer-card');
   updateCount();
   updateFavCount();
