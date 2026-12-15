@@ -2496,3 +2496,24 @@ textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 }
 @media (min-width: 720px) { .bag-terms { font-size: var(--fs-sm); white-space: nowrap; } }
 @media (min-width: 720px) { .bag-terms { font-size: 12.5px; letter-spacing: -.005em; } }
+
+/* On phones the terms line is shortened to "Terms" and kept on one line. */
+@media (max-width: 719px) {
+  .bag-terms { white-space: nowrap; font-size: clamp(10.5px, 3.3vw, 13px); }
+  .bag-terms .terms-long { display: none; }
+}
+
+/* Phone cart: the promo line is a card like the totals, with room at both ends so nothing touches the edge. */
+@media (max-width: 719px) {
+  .cart-offer { margin: 12px 0; padding: 14px 16px; border: 0; border-radius: 18px; background: var(--card); gap: 12px; }
+  .cart-offer em { padding-right: 2px; }
+}
+
+/* The side Feedback tab is for desktop and tablet only. */
+@media (max-width: 719px) { .feedback-tab { display: none !important; } }
+
+/* "Share your feedback" on the account screens (it replaces the side tab on phones). */
+button.me-row { text-align: left; cursor: pointer; font-family: inherit; }
+.welcome-feedback { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; margin-top: 12px; font-size: var(--fs-sm); color: var(--ink-deep); text-decoration: none; }
+.welcome-feedback .icon { width: 18px; height: 18px; color: var(--brass); }
+.welcome-feedback span { text-decoration: underline; text-underline-offset: 3px; }
