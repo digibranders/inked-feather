@@ -34,7 +34,7 @@
   --search-shadow-focus: 0 3px 6px rgb(90 65 30 / 12%), 0 14px 30px -12px rgb(90 65 30 / 42%);
   --gutter: 16px;
   --top-h: 58px;
-  --tab-h: calc(78px + env(safe-area-inset-bottom));
+  --tab-h: calc(72px + env(safe-area-inset-bottom));
   --ease: cubic-bezier(.2, .7, .2, 1);
 }
 
@@ -140,12 +140,12 @@ input[aria-invalid=true] { border-color: var(--error); }
 .tools { grid-column: 3; grid-row: 1; display: flex; justify-content: flex-end; align-items: center; }
 
 /* Phone tab bar: a frosted capsule */
-.tabbar { position: fixed; left: 10px; right: 10px; bottom: max(14px, env(safe-area-inset-bottom)); z-index: 20; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; max-width: 440px; height: 56px; margin-inline: auto; padding: 4px; border-radius: 999px; border: 1px solid rgb(255 255 255 / 75%);
+.tabbar { position: fixed; left: 10px; right: 10px; bottom: max(14px, env(safe-area-inset-bottom)); z-index: 20; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; max-width: 440px; height: 50px; margin-inline: auto; padding: 3px; border-radius: 999px; border: 1px solid rgb(255 255 255 / 75%);
   background: rgb(253 251 245 / 86%); -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%);
   box-shadow: 0 10px 32px -8px rgb(13 27 54 / 32%), 0 0 0 .5px rgb(13 27 54 / 18%), inset 0 1px 0 rgb(255 255 255 / 90%); }
-.tabbar a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border-radius: 999px; color: #5d6275; text-decoration: none; font: 500 .68rem/1.2 -apple-system, BlinkMacSystemFont, var(--sans); -webkit-tap-highlight-color: transparent; transition: background-color .25s, color .25s, transform .15s; }
+.tabbar a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; border-radius: 999px; color: #5d6275; text-decoration: none; font: 500 .68rem/1.2 -apple-system, BlinkMacSystemFont, var(--sans); -webkit-tap-highlight-color: transparent; transition: background-color .25s, color .25s, transform .15s; }
 .tabbar a:active { transform: scale(.94); }
-.tabbar .icon { width: 22px; height: 22px; }
+.tabbar .icon { width: 20px; height: 20px; }
 .tabbar .icon-line { display: none; }
 .tabbar .icon-solid { display: block; }
 .tabbar [aria-current=page] { background: rgb(22 43 82 / 11%); color: var(--ink); font-weight: 600; }
