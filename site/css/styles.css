@@ -2795,3 +2795,6 @@ details[open] > :not(summary) { animation: soft-in .25s ease both; }
 @keyframes otp-gleam { to { translate: 100% 0; } }
 @media (prefers-reduced-motion: reduce) { .otp.is-ok .otp-cell, .otp.is-ok .otp-cell::before { animation: none; } .otp.is-ok .otp-cell::before { content: none; } }
 
+/* The cart and saved counts: a filled dot that rides on the top right of its icon, placed from the icon's centre so any button size works. */
+.cart-btn .badge, .fav-btn .badge { top: calc(50% - 17px); right: auto; left: calc(50% + 3px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--ink); color: #fff; box-shadow: 0 0 0 1.5px var(--paper); font: 700 10.5px/17px var(--sans); }
+
