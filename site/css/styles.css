@@ -815,6 +815,9 @@ legend { font-weight: 600; font-size: .9rem; padding: 0; margin-bottom: 8px; }
 .offer-close { position: absolute; top: 2px; right: 2px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; background: none; border: 0; }
 .offer-close span { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--ink); color: #fff; }
 .offer-close .icon { width: 16px; height: 16px; }
+.offer:focus, .offer:focus-visible { outline: none; }
+/* Keyboard users still get a ring, drawn inside the button so the pop-up's edge cannot clip it into a corner. */
+.offer-close:focus-visible { outline-offset: -4px; border-radius: 50%; }
 @media (max-width: 719px) {
   .offer { padding: 22px 18px; border-radius: 22px; }
   .offer h2 { font-size: 1.25rem; line-height: 1.2; margin: 18px 0 10px; }
@@ -2797,4 +2800,8 @@ details[open] > :not(summary) { animation: soft-in .25s ease both; }
 
 /* The cart and saved counts: a filled dot that rides on the top right of its icon, placed from the icon's centre so any button size works. */
 .cart-btn .badge, .fav-btn .badge { top: calc(50% - 17px); right: auto; left: calc(50% + 3px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--ink); color: #fff; box-shadow: 0 0 0 1.5px var(--paper); font: 700 10.5px/17px var(--sans); }
+
+/* Contact form: the form's own gap spaces the fields, so they add no margin of their own, and the drop-down is shaped like the boxes around it. */
+.contact-form .field { margin-bottom: 0; }
+.contact-form .dd-field .dropdown-button { min-height: 49px; border: 1px solid var(--rule); border-radius: 10px; background: var(--card); box-shadow: none; }
 

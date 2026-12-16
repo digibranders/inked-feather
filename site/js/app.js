@@ -363,6 +363,8 @@
       if ($('#sheet').open) return;
       offerBox.innerHTML = V.offer();
       offerBox.showModal();
+      /* Focus rests on the pop-up, not on Close, so opening it draws no focus ring on the button. */
+      offerBox.focus({ preventScroll: true });
       sessionStorage.setItem('offer-seen', '1');
     }, 2800);
   }
