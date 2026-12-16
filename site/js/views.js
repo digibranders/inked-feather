@@ -715,8 +715,7 @@
             <output>${line.qty}</output>
             <button type="button" data-action="qty" data-index="${i}" data-delta="1" aria-label="One more copy of ${esc(b.title)}" ${line.qty === 10 ? 'disabled' : ''}>+</button></span>`}
             <span class="line-price"><strong>${money(price * line.qty)}</strong>${line.qty > 1 ? `<small>${money(price)} each</small>` : ''}</span>
-            <button type="button" class="link line-remove" data-action="remove" data-index="${i}">Remove</button></div>
-          <button type="button" class="link line-save" data-action="save-for-later" data-index="${i}">${icon('heart')}<span>${state.favourites.includes(line.bookId) ? 'Move to saved' : 'Save for later'}</span></button></div>
+            <button type="button" class="link line-remove" data-action="remove" data-index="${i}">Remove</button></div></div>
         <button type="button" class="line-x" data-action="remove" data-index="${i}" aria-label="Remove ${esc(b.title)} from your cart">${icon('close')}</button></li>`;
     }).join('')}</ul>`;
   }
@@ -728,7 +727,6 @@
     const picked = U.chosen();
     const due = D.subtotal(picked) + D.shippingFor(picked, state.coupon) - D.discountFor(picked, state.coupon);
     return `${cartList()}${picked.length ? `${cartOffer()}${totals(picked)}` : '<p class="cart-none">Tick the books you want to buy now.</p>'}
-    ${payMethods()}
     <div class="cart-bar"><div class="cart-bar-total"><small>Total</small><strong>${money(due)}</strong></div>${picked.length ? `<a class="btn btn-solid btn-block" href="#/checkout">Checkout${picked.length === state.cart.length ? '' : ` (${picked.length})`}</a>` : '<button type="button" class="btn btn-solid btn-block" disabled>Checkout</button>'}</div>`;
   }
 
@@ -797,11 +795,6 @@
         <div class="ck-total"><dt>Total amount</dt><dd>${money(sub + ship - off)}</dd></div></dl>`;
   }
 
-  /* Under the buy button: the terms line and the payment methods that are accepted. */
-  const payMethods = () => `<p class="bag-terms">By continuing, you accept our <a href="#/info/terms">Terms<span class="terms-long"> and Conditions</span></a> and <a href="#/info/privacy">Privacy Policy</a>.</p>
-    <h3 class="bag-pay-title">Available payment methods</h3>
-    <ul class="bag-pay" aria-label="UPI, Visa, Mastercard, RuPay and cash on delivery"><li><img src="assets/pay/visa.svg" alt="Visa" height="14"></li><li><img src="assets/pay/mastercard.svg" alt="Mastercard" height="22"></li><li><img src="assets/pay/upi.svg" alt="UPI" height="20"></li><li><img src="assets/pay/rupay.svg" alt="RuPay" height="16"></li><li class="bag-cod" title="Cash on delivery"><img src="assets/pay/cod.png" alt="Cash on delivery" width="240" height="240" loading="lazy"></li></ul>`;
-
   /* The order summary beside the bag: delivery and returns notes, a promo code line, the amounts, then Checkout. */
   function bagSummary(picked) {
     const sub = D.subtotal(picked);
@@ -837,7 +830,38 @@
     const summary = picked.length ? bagSummary(picked) : '<p class="cart-none">Tick the books you want to buy now.</p><button type="button" class="btn btn-solid btn-block bag-buy" disabled>Checkout</button>';
     return { title: 'Bag', tab: 'orders', html: `<div class="wrap page bag-page">
       <div class="bag-main"><h1 class="bag-title">My shopping cart <span>(${state.cart.reduce((n, l) => n + l.qty, 0)})</span></h1>${cartList({ showDeal: false })}</div>
-      <aside class="bag-summary" aria-label="Order summary">${summary}${payMethods()}</aside></div>` };
+      <aside class="bag-summary" aria-label="Order summary">${summary}</aside></div>` };
+  }
+
+  /* Phone checkout progress: a bag, a map pin and a rupee sign on the line. */
+  const stepMarks = () => [
+    ['Bag', '<svg viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/></svg>'],
+    ['Address', '<svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.2"/></svg>'],
+    ['Payment', '<svg viewBox="0 0 24 24"><path d="M7 5h10M7 9h10M7 5h3a4 4 0 0 1 0 8H7l7 7"/></svg>'],
+  ].map(([label, icon]) => `<li><i aria-hidden="true">${icon}</i><span>${label}</span></li>`).join('');
+
+  /* Phone checkout, step 2: the offer, above the ways to pay. */
+  function payOffer() {
+    const picked = U.chosen();
+    const saving = D.discountFor(picked, state.coupon);
+    const problem = D.offerProblem(picked, D.OFFER.code);
+    const [title, note, label] = saving
+      ? [`${esc(state.coupon)} applied`, `You save ${money(saving)} on this order.`, 'Remove']
+      : problem ? [esc(D.offerLine()), esc(problem), '']
+        : [esc(D.offerLine()), `Use code ${D.OFFER.code} on this order.`, 'Apply'];
+    return `<span class="pay-coin" aria-hidden="true">₹</span><div><strong>${title}</strong><span>${note}</span></div>${label ? `<button type="button" class="link" data-action="ck-offer">${label}</button>` : ''}`;
+  }
+
+  /* The bar at the foot of the payment step: the total, opening into the price details. */
+  function payBar() {
+    const picked = U.chosen();
+    const count = picked.reduce((n, l) => n + l.qty, 0);
+    const ship = D.shippingFor(picked, state.coupon);
+    const off = D.discountFor(picked, state.coupon);
+    const sub = D.subtotal(picked);
+    return `<summary><span>Price details (${count} ${count === 1 ? 'item' : 'items'})</span><span class="pay-total">Total amount: <b>${money(sub + ship - off)}</b></span></summary>
+      <dl><div><dt>Items</dt><dd>${money(sub)}</dd></div>${off ? `<div class="is-off"><dt>Offer</dt><dd>−${money(off)}</dd></div>` : ''}
+      <div><dt>Delivery</dt><dd${ship ? '' : ' class="is-free"'}>${ship ? money(ship) : 'Free'}</dd></div></dl>`;
   }
 
   function checkout() {
@@ -859,19 +883,24 @@
     const due = D.subtotal(picked) + D.shippingFor(picked, state.coupon) - D.discountFor(picked, state.coupon);
     const html = `<div class="wrap page checkout">
       <nav class="checkout-nav" aria-label="Checkout navigation">
-        <button type="button" class="checkout-back" data-action="go-back">${icon('arrow')}<span>Back</span></button>
+        <button type="button" class="checkout-back" data-action="go-back" aria-label="Go back">${icon('arrow')}<span>Back</span></button>
         <span class="checkout-divider" aria-hidden="true"></span>
-        <span class="checkout-crumb"><strong>Checkout</strong></span>
+        <span class="checkout-crumb"><strong class="crumb-review"><span class="only-wide">Checkout</span><span class="only-phone">Address</span></strong><strong class="crumb-pay">Payment</strong></span>
         <a class="checkout-brand" href="#/" aria-label="Inked Feather Publication home">
           <img src="assets/wordmark.webp?v=2" alt="Inked Feather Publication" width="760" height="196">
         </a>
       </nav>
       <form data-form="checkout" data-step="review" class="${ready ? '' : 'is-editing'}" novalidate>
         <section class="checkout-section">
+          <ol class="pay-steps" aria-label="Checkout progress">${stepMarks()}</ol>
+          <div class="pay-top">
+            <h2 class="pay-group">Coupons and offers</h2>
+            <div class="pay-offer">${payOffer()}</div>
+          </div>
           <p class="checkout-eyebrow">Introduction</p>
           <p class="checkout-lede">${lede}</p>
           <section class="ck-addr" aria-label="${physical ? 'Delivery address' : 'Your details'}">
-            <header><h2>${physical ? 'Deliver to' : 'Send to'}</h2><button type="button" class="ck-change" data-action="ck-edit">${ready ? 'Change' : 'Add'}</button></header>
+            <header><h2>${physical ? 'Deliver to' : 'Send to'}</h2><button type="button" class="ck-change" data-action="ck-edit" aria-label="${ready ? 'Change' : 'Add'} ${physical ? 'delivery address' : 'your details'}">${U.editGlyph(!ready)}</button></header>
             <div class="ck-body">${addressBox(draft, physical)}</div>
           </section>
           <div class="checkout-fields">
@@ -892,16 +921,18 @@
             <div class="ck-extra">${checkoutExtras()}</div>
             <fieldset class="pay">
               <legend>Payment</legend>
-              <p>Choose how to pay. You enter the details on the next step.</p>
+              <p class="pay-note"><span class="only-wide">Choose how to pay. You enter the details on the next step.</span><span class="only-phone">Choose how to pay. You enter details next.</span></p>
+              <p class="pay-group">Recommended payment option</p>
               ${[['UPI', 'UPI'], ['Card', 'Card'], ...(physical ? [['COD', 'Cash on delivery']] : [])].map(([value, label], i) => `
-                <label><input type="radio" name="payment" value="${value}" ${i === 0 ? 'checked' : ''}>
-                  <span class="pay-mark">${value === 'UPI' ? '<img src="assets/pay/upi.svg" alt="UPI">' : value === 'Card' ? '<img src="assets/pay/visa.svg" alt="Visa">' : '<span class="cod-mark" aria-label="Cash on delivery">₹</span>'}</span><span>${label}</span></label>`).join('')}
+                <div class="pay-item"><label><input type="radio" name="payment" value="${value}" ${i === 0 ? 'checked' : ''}>
+                  <span class="pay-mark">${value === 'UPI' ? '<img src="assets/pay/upi.svg" alt="UPI">' : value === 'Card' ? '<img src="assets/pay/visa.svg" alt="Visa">' : '<span class="cod-mark" aria-label="Cash on delivery">₹</span>'}</span><span>${label}</span></label>
+                  <button type="submit" class="btn btn-solid pay-now">${value === 'COD' ? 'Place order' : 'Pay now'}</button></div>${i === 0 ? '<p class="pay-group">Other payment options</p>' : ''}`).join('')}
               <p class="field-error" id="e-payment" hidden></p>
             </fieldset>
             ${profile ? '<label class="check"><input type="checkbox" name="remember" checked> Save these details to my profile</label>' : ''}
           </div>
-          <p class="hint">Demo checkout: no real payment is taken and nothing is sent.</p>
-          <div class="ck-bar"><div class="ck-bar-total"><small>Total</small><strong>${money(due)}</strong></div>
+          <p class="hint"><span class="only-wide">Demo checkout: no real payment is taken and nothing is sent.</span><span class="only-phone">Demo checkout: no real payment is taken.</span></p>
+          <div class="ck-bar"><details class="pay-bar">${payBar()}</details><div class="ck-bar-total"><small>Total</small><strong>${money(due)}</strong></div>
             <button type="button" class="btn btn-solid ck-continue" data-action="ck-continue">Continue</button>
             <button type="submit" class="btn btn-solid btn-block checkout-submit">Place order</button></div>
         </section>
@@ -951,7 +982,7 @@
       <p class="sheet-lede">Enter your mobile number and we will send you a code. No password needed.</p>
       ${fields}
       <button type="submit" class="btn btn-solid btn-block">Send code</button>
-      <p class="signin-terms">By continuing you agree to our <a href="#/info/terms">Terms</a> and <a href="#/info/privacy">Privacy policy</a>.</p>
+      <p class="signin-terms"><span class="only-wide">By continuing you agree to our </span><span class="only-phone">You agree to our </span><a href="#/info/terms">Terms</a> and <a href="#/info/privacy">Privacy policy</a>.</p>
       ${guest ? '<button type="button" class="link signin-guest" data-action="continue-guest">Continue as guest</button>' : ''}</div></form>`;
   }
 
@@ -1036,12 +1067,12 @@
     const saved = state.favourites.length;
     const placed = (state.myOrders || []).length;
     return `<div class="me">
+      <div class="me-bar">
+        <button type="button" class="me-back" data-action="go-back" aria-label="Go back">${icon('arrow')}</button>
+        <h2>My profile</h2>
+        <a class="me-help" href="#/info/contact">${icon('headset')}<span>Help</span></a>
+      </div>
       <div class="me-head">
-        <div class="me-bar">
-          <button type="button" class="me-back" data-action="go-back" aria-label="Go back">${icon('arrow')}</button>
-          <h2>My profile</h2>
-          <a class="me-help" href="#/info/contact">${icon('headset')}<span>Help</span></a>
-        </div>
         <span class="me-avatar" aria-hidden="true">${name ? esc(name[0].toUpperCase()) : icon('user')}</span>
         <p class="me-name">${esc(name || 'Welcome back')}</p>
         <span class="me-rule" aria-hidden="true"></span>
@@ -1065,9 +1096,6 @@
         <p class="me-title">${meIcon('ticket')}<span>Offers for you</span></p>
         <button type="button" class="me-chip" data-action="take-offer">${D.offerLine()}<i class="me-chevron" aria-hidden="true"></i></button>
         <a class="me-chip" href="#/info/shipping">Free delivery over ${money(D.FREE_SHIPPING_FROM)}<i class="me-chevron" aria-hidden="true"></i></a>
-      </div>
-      <div class="me-card me-manage">
-        ${meMore(icon('user'), 'Manage account and address', [['#/profile', 'Personal details'], ['#/profile', 'Saved addresses']])}
       </div>
       <div class="me-banner">
         <p><strong>${D.offerHeadline()}</strong><span>${D.OFFER.scope}</span></p>
@@ -1212,6 +1240,39 @@
       <button type="submit" class="btn btn-solid btn-block">Request return</button></form>`;
   }
 
+  /* ---- Cancelling: its own screen, with the books, a reason and what comes back ---- */
+  function cancelPage(reasons) {
+    const order = state.orderView;
+    const open = order && ['pending_payment', 'confirmed', 'paid', 'packed'].includes(order.status);
+    const shell = (body) => ({ title: 'Cancel order', tab: 'orders', html: `<div class="wrap page narrow cx">${pageBar('Cancel order', '#/orders')}<h1 class="pg-h1">Cancel order</h1>${body}</div>` });
+    if (!open) {
+      const why = !order ? (state.orderError || 'We could not find that order.')
+        : order.status === 'cancelled' ? 'This order is already cancelled.' : 'This order has already left the warehouse, so it cannot be cancelled.';
+      return shell(`<div class="empty"><p>${esc(why)}</p><a class="btn btn-solid" href="#/orders">Back to my orders</a></div>`);
+    }
+    const items = order.lines.map((line) => {
+      const b = D.bookById(line.bookId);
+      return `<li><span class="cx-cover">${cover(b)}</span><div><strong>${esc(b.title)}</strong><span>${esc(b.author)} · ${D.FORMATS[line.format].label}${line.qty > 1 ? ` × ${line.qty}` : ''}</span><b>${money(line.total)}</b></div></li>`;
+    }).join('');
+    const refund = order.payment.method !== 'COD' && order.payment.status === 'paid' ? order.total : 0;
+    return shell(`<form data-form="cancel" data-order="${order.id}" novalidate>
+      <ul class="cx-card">${items}</ul>
+      <section class="cx-why" aria-labelledby="cx-title">
+        <h2 id="cx-title">Reason for cancellation</h2>
+        <p>Please tell us the correct reason. This is only used to improve our service.</p>
+        <fieldset aria-describedby="e-cx-reason"><legend>Select reason<i aria-hidden="true">*</i></legend>
+          ${Object.entries(reasons).map(([key, label]) => `<label class="cx-option"><input type="radio" name="reason" value="${key}" required><span>${label}</span></label>`).join('')}
+          <p class="field-error" id="e-cx-reason" role="alert" hidden></p></fieldset>
+        <div class="field"><label class="sr-only" for="cx-note">Additional comments</label>
+          <textarea id="cx-note" name="note" rows="3" maxlength="300" placeholder="Additional comments" aria-describedby="e-cx-note"></textarea>
+          <p class="field-error" id="e-cx-note" role="alert" hidden></p></div>
+      </section>
+      <div class="cx-bar">
+        <p><small>Refund details</small><strong>${refund ? money(refund) : 'Nothing charged'}</strong></p>
+        <button type="submit" class="btn btn-solid cx-submit"><span>Request cancellation</span>${icon('arrow')}</button>
+      </div></form>`);
+  }
+
   /* ---- My orders on phones: search, filters, one card per order, and a track sheet ---- */
   const ORDER_HEADLINE = {
     pending_payment: 'Payment pending', confirmed: 'Order confirmed', paid: 'Payment received', packed: 'Packed',
@@ -1244,10 +1305,12 @@
   function orderCard(order) {
     const done = order.status === 'delivered';
     const cancelled = order.status === 'cancelled';
+    const unpaid = order.status === 'pending_payment';
     const deliveredAt = (order.events.find((e) => e.status === 'delivered') || {}).at;
-    const sub = cancelled ? `Order ${order.id}` : done ? `Order ${order.id}${deliveredAt ? ` · ${dayLabel(new Date(deliveredAt))}` : ''}`
+    const sub = cancelled ? `Order ${order.id}`
+      : unpaid ? `Order ${order.id} · pay to confirm it` : done ? `Order ${order.id}${deliveredAt ? ` · ${dayLabel(new Date(deliveredAt))}` : ''}`
       : order.lines.every((l) => l.format === 'ebook') ? `Order ${order.id} · download link sent` : `Arriving by ${dayLabel(arrivesBy(order))}`;
-    const mark = cancelled ? meIcon('cross') : done ? meIcon('tick') : icon('truck');
+    const mark = cancelled ? meIcon('cross') : done ? meIcon('tick') : unpaid ? icon('money') : icon('truck');
     const lines = order.lines.map((l) => {
       const b = D.bookById(l.bookId);
       return `<a class="od-line" href="#/order/${order.id}"><span class="od-cover">${cover(b)}</span>
@@ -1261,9 +1324,10 @@
     const canCancel = ['pending_payment', 'confirmed', 'paid', 'packed'].includes(order.status);
     const act = (action, mark2, label, extra = '') => `<button type="button" class="btn od-act" data-action="${action}" data-order="${order.id}"${extra}>${mark2}<span>${label}</span></button>`;
     const actions = [
-      cancelled ? '' : act('track-order', meIcon('route'), 'Track order'),
+      unpaid ? act('order-pay', icon('money'), `Pay ${money(order.total)}`) : '',
+      cancelled || unpaid ? '' : act('track-order', meIcon('route'), 'Track order'),
       canCancel ? act('order-cancel', meIcon('cancel'), 'Cancel order') : '',
-      reviewing ? act('write-review', meIcon('starline'), 'Write a review', ` data-book="${reviewing.bookId}"`) : '',
+      reviewing ? act('write-review', meIcon('starline'), 'Write a&nbsp;review', ` data-book="${reviewing.bookId}"`) : '',
       returning ? act('return-item', meIcon('undo'), 'Return item') : '',
       `<a class="btn od-act" href="#/info/contact">${meIcon('headset')}<span>Need help?</span></a>`,
     ].filter(Boolean).join('');
@@ -1327,7 +1391,6 @@
         <label class="od-search">${meIcon('search')}<span class="sr-only">Search your orders</span><input type="search" placeholder="Search orders" value="${esc(f.q)}" autocomplete="off" enterkeyhint="search"></label>
         <button type="button" class="btn od-filter" data-action="orders-filters">${meIcon('details')}<span>Filters</span>${count ? `<b>${count}</b>` : ''}</button>
       </div>
-      <div class="me-banner od-banner"><p><strong>${D.offerHeadline()}</strong><span>${D.OFFER.scope}</span></p><button type="button" data-action="take-offer">Shop now</button></div>
       <div class="od-list">${orderCards()}</div>
     </div>`;
   }
@@ -1537,10 +1600,10 @@
     const saved = root.IFPublish && root.IFPublish.read().pages[slug];
     if (saved) {
       const lines = String(saved.body).split(/\n+/).filter((p) => p.trim());
-      return { title: esc(saved.title), tab: 'account', html: `<div class="wrap page narrow">${pageBar(saved.title, '#/')}<h1 class="pg-h1">${esc(saved.title)}</h1>${lines.map((p) => `<p>${esc(p)}</p>`).join('')}${slug === 'contact' ? contactForm() : ''}</div>` };
+      return { title: esc(saved.title), tab: 'account', html: `<div class="wrap page narrow" data-info="${slug}">${pageBar(saved.title, '#/')}<h1 class="pg-h1">${esc(saved.title)}</h1>${lines.map((p) => `<p>${esc(p)}</p>`).join('')}${slug === 'contact' ? contactForm() : ''}</div>` };
     }
     const [title, paragraphs] = INFO[slug];
-    return { title, tab: 'account', html: `<div class="wrap page narrow">${pageBar(title, '#/')}<h1 class="pg-h1">${title}</h1>${paragraphs.map((p) => `<p>${p}</p>`).join('')}${slug === 'contact' ? contactForm() : ''}</div>` };
+    return { title, tab: 'account', html: `<div class="wrap page narrow" data-info="${slug}">${pageBar(title, '#/')}<h1 class="pg-h1">${title}</h1>${paragraphs.map((p) => `<p>${p}</p>`).join('')}${slug === 'contact' ? contactForm() : ''}</div>` };
   }
 
   /* The offer card: small label, framed picture, headline, code line, bold line, one button. */
@@ -1560,5 +1623,5 @@
     html: `<div class="wrap page narrow"><h1>Page not found</h1><div class="empty"><a class="btn btn-solid" href="#/books">Browse the books</a></div></div>`,
   });
 
-  root.IFViews = { authors, author, home, books, book, reviews, library, returnForm, addressBook, signOutConfirm, checkout, checkoutExtras, addressBox, profile, account, accountMenu, orderCards, orderFilterSheet, trackSheet, filterCount, orders, track, info, offer, notFound, resultsHtml, countText, summaryHtml, cartLines, freeList, filterSheet, favouritesLines, cartPage, reviewForm, feedbackForm, signInHtml, paymentHtml };
+  root.IFViews = { authors, author, home, books, book, reviews, library, cancelPage, payOffer, payBar, returnForm, addressBook, signOutConfirm, checkout, checkoutExtras, addressBox, profile, account, accountMenu, orderCards, orderFilterSheet, trackSheet, filterCount, orders, track, info, offer, notFound, resultsHtml, countText, summaryHtml, cartLines, freeList, filterSheet, favouritesLines, cartPage, reviewForm, feedbackForm, signInHtml, paymentHtml };
 })(window);

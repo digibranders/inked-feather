@@ -1,7 +1,14 @@
-/* Tiny static file server for local preview: node dev-server.js [port] */
+/* Local server: serves site/ and the analytics addresses under /api. node dev-server.js [port] */
+/* Days start and end at Indian midnight. */
+process.env.TZ = process.env.TZ || 'Asia/Kolkata';
+
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const config = require('./server/config.js').load();
+const { createApi } = require('./server/api.js');
+const { createAuth } = require('./server/auth.js');
+const { createStore } = require('./server/store.js');
 
 const ROOT = path.join(__dirname, 'site');
 const PORT = Number(process.argv[2]) || 4173;
@@ -11,9 +18,24 @@ const TYPES = {
   '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
 };
 
+/* Made-up traffic for showing the design, asked for with SAMPLE_TRAFFIC=1. It is never saved. */
+function sampleTraffic() {
+  if (!config.sample) return null;
+  const T = require('./site/js/analytics.js');
+  const books = require('./site/js/data.js').BOOKS.map((book) => book.id);
+  return (now) => T.sample(now, books);
+}
+
+const store = createStore({ database: config.database });
+const api = createApi({ store, auth: createAuth(config), sample: sampleTraffic() });
+/* The store still works without the database; only the analytics figures are missing. */
+store.setUp().catch((error) => console.error(`Analytics is off. ${error.message}`));
+
 http.createServer((req, res) => {
+  if (req.url.startsWith('/api/')) { api(req, res); return; }
   const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-  const file = path.normalize(path.join(ROOT, pathname === '/' ? 'index.html' : pathname));
+  /* A folder's address, such as /admin/, opens its index page. */
+  const file = path.normalize(path.join(ROOT, pathname.endsWith('/') ? `${pathname}index.html` : pathname));
   if (!file.startsWith(ROOT)) { res.writeHead(403).end('Forbidden'); return; }
   fs.readFile(file, (error, body) => {
     if (error) { res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found'); return; }

@@ -139,3 +139,10 @@ test('an offer is described in plain words, the same way everywhere', () => {
   assert.equal(P.describeOffer({ kind: 'delivery', minOrder: 299 }).detail, 'Free delivery on orders over ₹299');
   assert.equal(P.describeOffer({ rate: 0.1 }).headline, '10% off', 'older codes had only a rate');
 });
+
+test('saved counts for a warehouse that is no longer listed are left out', () => {
+  const D = { WAREHOUSES: [{ id: 'del' }, { id: 'bom' }], BOOKS: [{ id: 'b1', stock: { paperback: [5, 6] } }], AUTHORS: [] };
+  const store = memory({ 'if-published': JSON.stringify({ stock: { b1: { paperback: [1, 2, 0], hardcover: [3, 4, 9] } } }) });
+  P.applyStore(D, store, null);
+  assert.deepEqual(D.BOOKS[0].stock, { paperback: [1, 2], hardcover: [3, 4] });
+});

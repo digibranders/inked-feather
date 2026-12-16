@@ -145,7 +145,8 @@
       Object.entries(formats).forEach(([format, copies]) => {
         if (!Array.isArray(copies)) return;
         if (!book.stock[format]) book.stock[format] = [];
-        copies.forEach((n, i) => { if (Number.isInteger(n) && n >= 0) book.stock[format][i] = n; });
+        /* A count beyond the warehouses in the list belongs to one that has gone. */
+        copies.slice(0, D.WAREHOUSES.length).forEach((n, i) => { if (Number.isInteger(n) && n >= 0) book.stock[format][i] = n; });
       });
     });
   }
