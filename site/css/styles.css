@@ -2805,3 +2805,6 @@ details[open] > :not(summary) { animation: soft-in .25s ease both; }
 .contact-form .field { margin-bottom: 0; }
 .contact-form .dd-field .dropdown-button { min-height: 49px; border: 1px solid var(--rule); border-radius: 10px; background: var(--card); box-shadow: none; }
 
+/* The banner's height can fall between screen pixels, leaving a navy hairline under the snow ledge. Its last two pixels are snow-coloured so nothing dark can show there. */
+.strip { background: linear-gradient(to top, #dfecfd 0 2px, var(--ink-deep) 2px); }
+
