@@ -79,11 +79,17 @@
     headset: ['M201.89,54.66A103.43,103.43,0,0,0,128.79,24H128A104,104,0,0,0,24,128v56a24,24,0,0,0,24,24H64a24,24,0,0,0,24-24V144a24,24,0,0,0-24-24H40.36A88.12,88.12,0,0,1,190.54,65.93,87.39,87.39,0,0,1,215.65,120H192a24,24,0,0,0-24,24v40a24,24,0,0,0,24,24h24a24,24,0,0,1-24,24H136a8,8,0,0,0,0,16h56a40,40,0,0,0,40-40V128A103.41,103.41,0,0,0,201.89,54.66ZM64,136a8,8,0,0,1,8,8v40a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V136Zm128,56a8,8,0,0,1-8-8V144a8,8,0,0,1,8-8h24v56Z'],
     info: ['M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z'],
     document: ['M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-32-80a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,136Zm0,32a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,168Z'],
-    chat: ['M128,24A104,104,0,0,0,36.18,176.88L24.83,210.93a16,16,0,0,0,20.24,20.24l34.05-11.35A104,104,0,1,0,128,24Zm0,192a87.87,87.87,0,0,1-44.06-11.81,8,8,0,0,0-6.54-.67L40,216,52.47,178.6a8,8,0,0,0-.66-6.54A88,88,0,1,1,128,216Zm12-88a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm-44,0a12,12,0,1,1-12-12A12,12,0,0,1,96,128Zm88,0a12,12,0,1,1-12-12A12,12,0,0,1,184,128Z'],
+    pen: ['M128,20L204,128L172,192H84L52,128ZM122,44V112H134V44ZM128,108a22,22,0,1,0,0.1,0ZM84,208H172V236H84Z'],
+    chat: ['M128,24A104,104,0,0,0,36.18,176.88L24.83,210.93a16,16,0,0,0,20.24,20.24l34.05-11.35A104,104,0,1,0,128,24Zm0,192a87.87,87.87,0,0,1-44.06-11.81,8,8,0,0,0-6.54-.67L40,216,52.47,178.6a8,8,0,0,0-.66-6.54A88,88,0,1,1,128,216Z'],
     check: ['M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z'],
     star: ['M128,34L153.9,102.4L226.9,105.9L169.8,151.6L189.1,222.1L128,182L66.9,222.1L86.2,151.6L29.1,105.9L102.1,102.4Z'],
   };
-  const icon = (name) => ICONS[name].map((path, i) => `<svg class="icon${ICONS[name].length > 1 ? (i ? ' icon-solid' : ' icon-line') : ''}" viewBox="0 0 256 256" aria-hidden="true"><path d="${path}"/></svg>`).join('');
+  /* The speech bubble's dots are separate circles so they can bounce one after another. */
+  const CHAT_DOTS = [84, 128, 172].map((x) => `<circle class="chat-dot" cx="${x}" cy="128" r="13"/>`).join('');
+  const icon = (name) => ICONS[name].map((path, i) => `<svg class="icon${ICONS[name].length > 1 ? (i ? ' icon-solid' : ' icon-line') : ''}" viewBox="0 0 256 256" aria-hidden="true"><path d="${path}"/>${name === 'chat' ? CHAT_DOTS : ''}</svg>`).join('');
+
+  /* The small pencil (change) or plus (add) on the delivery card; thin strokes to match the line icons. */
+  const editGlyph = (adding) => `<svg class="icon-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${adding ? '<path d="M12 5v14M5 12h14"/>' : '<path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/><path d="M17.6 3.4a2.05 2.05 0 0 1 2.9 2.9L12.5 14.3l-3.8.9.9-3.8z"/>'}</svg>`;
 
   const KINDS = { Fiction: 'A Novel', Poetry: 'Poems', Children: 'A Picture Book', Memoir: 'A Memoir', Travel: 'A Journey', 'Non-fiction': 'Non-fiction', History: 'A History' };
 
@@ -173,5 +179,5 @@
   /* The books that are ticked in the cart: only these are priced, checked out and removed after an order. */
   const chosen = () => state.cart.filter((l) => l.selected !== false);
 
-  root.IFUI = { persist, chosen, state, esc, face, money, dayText, icon, cover, volume, bookCard, rating, openSheet, closeSheet, toast };
+  root.IFUI = { persist, chosen, state, esc, face, money, dayText, icon, editGlyph, cover, volume, bookCard, rating, openSheet, closeSheet, toast };
 })(window);

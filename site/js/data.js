@@ -2,7 +2,9 @@
 (function (root) {
   'use strict';
 
-  const TODAY = new Date(2026, 11, 11);
+  /* The real date, at midnight, so delivery estimates and the admin figures are counted from today. */
+  const now = new Date();
+  const TODAY = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const FREE_SHIPPING_FROM = 499;
   const SHIPPING_FEE = 49;
   /* The offer the website advertises. The admin can swap it for another code, so the wording follows it. */

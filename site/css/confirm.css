@@ -1,0 +1,137 @@
+/* Order-confirmation animation: a full-screen overlay with a hand that shelves the books you just bought.
+   Used by js/confirm.js. Everything is positioned from JavaScript; this file only holds the look. */
+
+.cf {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  overflow: hidden;
+  background: #e8d7b8;
+  color: #162b52;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cf-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.cf:focus { outline: none; }
+
+/* The camera: the whole scene sits inside it, and the zoom scales it. */
+.cf-cam { position: absolute; inset: 0; will-change: transform; }
+
+/* The shelf: an alcove in the wall, a plank, and a soft shadow. */
+.cf-shelf { position: absolute; opacity: 0; }
+.cf-niche {
+  position: absolute;
+  inset: 0 0 18px 0;
+  border: 9px solid #5a3a1c;
+  border-bottom: 0;
+  border-radius: var(--arch, 110px) var(--arch, 110px) 0 0;
+  background:
+    radial-gradient(90% 70% at 50% 100%, rgb(255 240 205 / 60%), transparent 70%),
+    linear-gradient(180deg, rgb(60 36 12 / 26%) 0, transparent 40%),
+    #e3cfa4;
+  box-shadow: 0 0 0 2px #b9954f, inset 0 0 22px rgb(60 36 12 / 40%), 0 26px 40px -18px rgb(60 36 12 / 55%), 0 6px 10px -4px rgb(60 36 12 / 30%);
+}
+.cf-plank {
+  position: absolute;
+  left: -14px;
+  right: -14px;
+  bottom: 0;
+  height: 22px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #c9985e 0, #9b6a38 12%, #6b4423 13%, #4a2e14 100%);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 30%) inset, 0 -3px 0 #b9954f inset, 0 18px 26px -12px rgb(0 0 0 / 70%);
+}
+.cf-plank::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: repeating-linear-gradient(90deg, transparent 0 46px, rgb(0 0 0 / 10%) 46px 47px); }
+
+/* Books are stood on the stage under one perspective. */
+.cf-stage { position: absolute; inset: 0; transform-style: preserve-3d; }
+.cb-pos { position: absolute; left: 50%; top: 50%; transform-style: preserve-3d; }
+.cb-fl { transform-style: preserve-3d; }
+
+.cb { position: relative; transform-style: preserve-3d; }
+.cb > div { position: absolute; top: 0; left: 0; backface-visibility: hidden; overflow: hidden; }
+.cb-f { width: 100%; height: 100%; }
+.cb-f .cover { display: block; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 1px 3px 3px 1px; }
+.cb-f img.cb-img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cb-f::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(115deg, rgb(255 255 255 / 22%) 0%, transparent 32%, transparent 70%, rgb(0 0 0 / 14%) 100%); }
+.cb-b { background: #2a2218; }
+.cb-s { display: grid; place-items: center; background: var(--cb-spine, #3a4a6b); color: var(--cb-ink, #f3e6c4); }
+.cb-s::before { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgb(0 0 0 / 28%), rgb(255 255 255 / 12%) 38%, rgb(0 0 0 / 24%)); pointer-events: none; }
+.cb-s::after { content: ''; position: absolute; left: 0; right: 0; top: 7%; bottom: 7%; border-block: 2px solid var(--cb-ink, #f3e6c4); opacity: .35; pointer-events: none; }
+.cb-s span { position: relative; z-index: 1; max-height: 78%; overflow: hidden; writing-mode: vertical-rl; text-overflow: ellipsis; white-space: nowrap; font-family: 'EB Garamond', Georgia, serif; font-weight: 600; letter-spacing: .04em; }
+.cb-e { background: repeating-linear-gradient(0deg, #f4ecd8 0 2px, #e5d9bd 2px 3px); }
+.cb-t { background: linear-gradient(90deg, #e5d9bd, #f4ecd8 50%, #e5d9bd); }
+
+/* A soft shadow under the book while it floats. */
+.cf-shadow { position: absolute; left: 50%; top: 50%; border-radius: 50%; background: radial-gradient(closest-side, rgb(40 24 8 / 38%), transparent); filter: blur(4px); pointer-events: none; }
+
+/* The hand. Its grip point is the bottom centre of the picture. */
+.cf-hand { position: absolute; left: 50%; top: 50%; z-index: 3; width: 132px; height: 250px; margin: -218px 0 0 -66px; pointer-events: none; filter: drop-shadow(0 10px 12px rgb(40 24 8 / 28%)); }
+.cf-hand svg { display: block; width: 100%; height: 100%; overflow: visible; }
+
+@media (max-width: 719px) {
+  .cf-hand { width: 112px; height: 212px; margin: -185px 0 0 -56px; }
+}
+
+/* The order-confirmed screen the animation ends on: laid out like a confirmation screen, in the site's own colours,
+   type and buttons. It belongs to the page and stays there. */
+.cf-done { max-width: 480px; margin: 0 auto; padding: 0 20px 36px; background: var(--paper, #f7f4ec); color: var(--ink-deep, #0f1c38); text-align: center; }
+.cf-d-nav { margin: 0 -20px; padding: 18px 20px; border-bottom: 1px solid var(--rule, #ddd5c0); font: 600 13px/1.2 'Satoshi', system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--ink, #162b52); }
+.cf-d-body { margin: 0 -20px; padding: 40px 20px 28px; border-bottom: 8px solid var(--paper-deep, #ece6d8); }
+.cf-seal { position: relative; display: block; width: 88px; height: 88px; margin: 0 auto 20px; }
+.cf-seal svg { position: relative; display: block; width: 100%; height: 100%; overflow: visible; }
+.cf-seal-ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid #1f9d68; opacity: 0; pointer-events: none; }
+.cf-done.is-live .cf-seal-ring { animation: cf-seal-pulse .75s cubic-bezier(.16, 1, .3, 1) 1 both; }
+@keyframes cf-seal-pulse { 0% { opacity: .65; transform: scale(1); } 100% { opacity: 0; transform: scale(1.75); } }
+.cf-d-title { margin: 0 0 8px; font: 500 30px/1.15 'EB Garamond', Georgia, serif; color: var(--ink-deep, #0f1c38); }
+.cf-d-copy { max-width: 310px; margin: 0 auto 12px; font: 400 15px/22px 'Satoshi', system-ui, sans-serif; color: var(--muted, #5b6478); }
+.cf-d-link { color: var(--ink, #162b52); font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; white-space: nowrap; }
+.cf-d-eta { margin: 14px 0 4px; font: 600 16px/1.3 'Satoshi', system-ui, sans-serif; color: var(--ink-deep, #0f1c38); }
+.cf-d-id { margin: 0; font: 400 12px/1.3 'Satoshi', system-ui, sans-serif; color: var(--muted, #5b6478); }
+.cf-d-items { padding: 20px 0 8px; text-align: left; }
+.cf-d-items h3 { margin: 0 0 14px; font: 600 12px/1.3 'Satoshi', system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--brass, #9a7b45); }
+.cf-d-items ul { display: flex; flex-wrap: wrap; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.cf-d-items li { display: grid; gap: 10px; width: 104px; align-content: start; }
+/* The whole cover, never cropped: the frame has the cover's own 2:3 shape, and the cover keeps the site's soft shadow. */
+.cf-d-thumb { display: block; aspect-ratio: 2 / 3; }
+.cf-d-thumb .cover { display: block; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 2px 4px 4px 2px; box-shadow: 0 10px 18px -10px rgb(22 43 82 / 45%), 0 2px 4px rgb(22 43 82 / 12%); }
+.cf-d-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 2px 4px 4px 2px; box-shadow: 0 10px 18px -10px rgb(22 43 82 / 45%); }
+.cf-d-info { display: grid; gap: 2px; }
+.cf-d-info b { font: 500 14px/1.25 'EB Garamond', Georgia, serif; color: var(--ink-deep, #0f1c38); overflow-wrap: anywhere; }
+.cf-d-info small { font: 400 12px/1.3 'Satoshi', system-ui, sans-serif; color: var(--muted, #5b6478); }
+.cf-d-actions { display: grid; gap: 12px; margin-top: 18px; }
+
+/* Confetti, in the site's colours. */
+.cf-confetti { position: fixed; inset: 0; z-index: 10001; overflow: hidden; pointer-events: none; }
+.cf-p { position: absolute; left: 0; top: 0; display: block; will-change: transform; }
+.cf-p-0 { width: 9px; height: 5px; border-radius: 1px; }
+.cf-p-1 { width: 6px; height: 6px; border-radius: 50%; }
+.cf-p-2 { width: 3px; height: 11px; border-radius: 2px; }
+@media (prefers-reduced-motion: reduce) { .cf-done.is-live .cf-seal-ring { animation: none; } .cf-confetti { display: none; } }
+
+/* On the order page straight after checkout, the confirmation stands in for the plain heading and total. */
+.page.cf-fresh > h1, .page.cf-fresh > .lede { display: none; }
+
+/* The room behind the shelf: the sunlit reading room from the home page, with the shelf standing on its wooden table. */
+.cf-wall { position: absolute; inset: 0; overflow: hidden; background: #e8d7b8 url("../assets/room.webp") 50% 100% / cover no-repeat; }
+.cf-wall i { display: none; }
+/* The house mark, printed faintly on the wall above the shelf. */
+.cf-wall::before { content: ''; position: absolute; left: 50%; top: 20%; width: min(76vw, 420px); aspect-ratio: 760 / 196; translate: -50% 0; background: url("../assets/wordmark.webp") center / contain no-repeat; opacity: .16; mix-blend-mode: multiply; pointer-events: none; }
+.cf-wall::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(70% 60% at 50% 55%, rgb(255 244 214 / 0%), rgb(60 36 12 / 14%) 100%); }
+
+/* On the order page the confirmation takes the same width as the delivery cards below it, so the edges line up. */
+.page.cf-fresh .cf-done { max-width: none; margin: 0 0 18px; padding: 0 0 20px; }
+.page.cf-fresh .cf-d-nav, .page.cf-fresh .cf-d-body { margin-left: 0; margin-right: 0; }
+.page.cf-fresh .cf-d-actions { max-width: 420px; margin-left: auto; margin-right: auto; }
+.page.cf-fresh .cf-d-items { padding-left: 4px; }
+
+/* On a phone the page's own back bar already names the order, so the confirmation drops its label and sits close under it. */
+@media (max-width: 719px) {
+  .page.cf-fresh .cf-d-nav { display: none; }
+  .page.cf-fresh .cf-d-body { padding-top: 6px; }
+  .page.cf-fresh .cf-done { margin-top: 0; }
+}
+
+/* Straight after checkout the page stops at the confirmation: the delivery details are one tap away under Orders. */
+.page.cf-fresh > :not(.pg-bar):not(.cf-slot) { display: none; }

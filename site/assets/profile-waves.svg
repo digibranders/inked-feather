@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="26 140 1334 740" preserveAspectRatio="none" fill="none" stroke="#6f97d6" stroke-width="1" stroke-linecap="round">
+  <!-- Flowing contour lines behind the phone profile header. Left and right bundles; the lines fade out before the middle, which stays clear for the avatar and name. -->
+  <defs>
+    <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="26" y1="0" x2="1360" y2="0">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset=".12" stop-color="#fff" stop-opacity=".8"/>
+      <stop offset=".34" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".66" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".88" stop-color="#fff" stop-opacity=".8"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <mask id="sides" maskUnits="userSpaceOnUse" x="26" y="140" width="1334" height="740">
+      <rect x="26" y="140" width="1334" height="740" fill="url(#fade)"/>
+    </mask>
+  </defs>
+  <g mask="url(#sides)">
+  <g transform="translate(0 140) scale(.5)">
+    <path opacity=".17" vector-effect="non-scaling-stroke" d="M55 160C170 140 270 170 340 215C420 260 500 330 560 420C640 540 690 650 900 692"/>
+    <path opacity=".38" vector-effect="non-scaling-stroke" d="M55 310C190 335 300 440 360 540C420 645 450 750 560 850C680 955 790 970 920 955"/>
+    <path opacity=".38" vector-effect="non-scaling-stroke" d="M55 408C160 440 240 530 290 650C350 800 410 900 540 985C660 1065 800 1070 920 1025"/>
+    <path opacity=".26" vector-effect="non-scaling-stroke" d="M55 495C140 540 185 640 210 750C250 900 310 1000 395 1070"/>
+  </g>
+  <g transform="translate(860 140) scale(.5)">
+    <path opacity=".13" vector-effect="non-scaling-stroke" d="M150 355C260 290 340 280 440 300C600 330 700 460 850 555C900 590 940 610 1000 625"/>
+    <path opacity=".38" vector-effect="non-scaling-stroke" d="M20 525C130 470 210 420 330 415C480 415 580 480 690 560C790 640 850 725 1000 750"/>
+    <path opacity=".30" vector-effect="non-scaling-stroke" d="M90 750C200 690 280 662 390 668C530 685 660 770 760 835C860 905 930 930 1000 942"/>
+    <path opacity=".44" vector-effect="non-scaling-stroke" d="M60 900C170 840 260 790 370 790C520 795 640 870 760 935C860 990 930 1025 1000 1038"/>
+  </g>
+  </g>
+</svg>

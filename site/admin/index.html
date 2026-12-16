@@ -15,10 +15,9 @@
   <div class="app" hidden>
     <aside class="side" id="side" aria-label="Main navigation">
       <a class="side-brand" href="#/overview"><img src="../assets/logo-feather.webp" alt="" width="26" height="26"><span>Inked Feather</span></a>
-      <button type="button" class="side-search" data-action="palette"></button>
       <nav class="side-nav" id="nav"></nav>
       <div class="side-foot">
-        <a href="../index.html">View storefront</a>
+        <a class="side-link side-store" href="../index.html"></a>
         <p>Sample data for design review</p>
       </div>
     </aside>
@@ -29,7 +28,7 @@
         <button type="button" class="icon-btn bar-collapse" data-action="toggle-side" aria-controls="side"></button>
         <p class="crumbs" id="crumbs"></p>
         <div class="bar-end">
-          <button type="button" class="icon-btn bar-search" data-action="palette" aria-label="Search"></button>
+          <button type="button" class="bar-search" data-action="palette" aria-label="Search orders, books and pages" aria-keyshortcuts="Meta+K Control+K"></button>
           <div class="account">
             <button type="button" class="who account-btn" id="account-btn" data-action="account" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu" aria-label="Account menu"><span class="who-mark" aria-hidden="true"></span><span class="who-name"></span><span class="account-caret" aria-hidden="true"></span></button>
             <div class="account-menu" id="account-menu" role="menu" aria-labelledby="account-btn" hidden></div>
@@ -51,6 +50,7 @@
 
   <script src="../js/data.js"></script>
   <script src="../js/covers.js"></script>
+  <script src="../js/analytics.js"></script>
   <script src="icons.js"></script>
   <script src="publish.js"></script>
   <script src="model.js"></script>
@@ -59,6 +59,8 @@
   <script src="pager.js"></script>
   <script src="bridge.js"></script>
   <script src="business.js"></script>
+  <script src="calendar.js"></script>
+  <script src="traffic.js"></script>
   <script src="screens.js"></script>
   <script src="admin.js"></script>
 </body>

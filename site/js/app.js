@@ -16,13 +16,6 @@
   let purchaseActions = null;
   let buybarFrame = 0;
 
-  function syncTabbar() {
-    const show = document.body.dataset.page !== 'home'
-      || root.scrollY > 24
-      || document.body.hasAttribute('data-hero-detail');
-    tabbar.classList.toggle('is-visible', show);
-  }
-
   function syncBuybar() {
     if (!purchaseActions || root.innerWidth >= 1040 || purchaseActions.querySelector('.buy-main')?.disabled) {
       buybar.classList.remove('show');
@@ -65,7 +58,7 @@
         const saved = page === 'checkout' && state.profile && state.profile.addresses.find((a) => a.isDefault);
         if (saved) state.pincode = saved.pincode;
       }
-      if (page === 'order') {
+      if (page === 'order' || page === 'cancel') {
         state.orderView = null;
         state.orderError = '';
         try {
@@ -91,7 +84,7 @@
       '': V.home, books: V.books, book: () => (isReviewPage
         ? V.reviews(id, state.reviews.rating, state.reviews.sort)
         : section ? V.notFound() : V.book(id, chosenFormat[id])),
-      checkout: V.checkout, cart: V.cartPage, orders: V.orders, library: V.library, account: V.account, profile: V.profile, order: () => V.track(id), info: () => V.info(id), author: () => V.author(id), authors: V.authors,
+      checkout: V.checkout, cart: V.cartPage, orders: V.orders, library: V.library, account: V.account, profile: V.profile, order: () => V.track(id), cancel: () => V.cancelPage(api.CANCEL_REASONS), info: () => V.info(id), author: () => V.author(id), authors: V.authors,
     };
     return (routes[page] || V.notFound)();
   }
@@ -137,9 +130,79 @@
     buybar.innerHTML = view.buyBar || '';
     purchaseActions = view.buyBar ? main.querySelector('.product-purchase-actions') : null;
     root.scrollTo(0, keepPlace ? scroll : 0);
-    syncTabbar();
+    if (document.body.dataset.page === 'checkout') loadConfirm();
     syncBuybar();
     if (!keepPlace) reveal(main, REVEAL);
+    if (freshOrder && !keepPlace) playConfirmation();
+  }
+
+  /* The animation and its library are only needed after an order, so they load on the way to one, not with every page. */
+  let confirmLoading = null;
+  let confirmRun = null;
+  const addScript = (src) => new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.onload = resolve;
+    script.onerror = () => { script.remove(); reject(new Error(`Could not load ${src}`)); };
+    document.head.append(script);
+  });
+  function loadConfirm() {
+    if (!confirmLoading) {
+      confirmLoading = addScript('vendor/gsap.min.js?v=3.12.5')
+        .then(() => addScript('js/confirm.js?v=16'))
+        /* The order page is complete without the animation; try again on the next order. */
+        .catch(() => { confirmLoading = null; });
+    }
+    return confirmLoading;
+  }
+
+  /* After a new order: the books go onto the shelf, the camera pulls through it and the page opens on "Order Confirmed". */
+  async function playConfirmation() {
+    const fresh = freshOrder;
+    const order = state.orderView;
+    const page = main.querySelector('.page');
+    if (!order || order.id !== fresh.orderId || !page) return;
+    await loadConfirm();
+    if (freshOrder !== fresh || !page.isConnected || !root.IFConfirm) return;
+    freshOrder = null;
+    const asBook = (b) => ({
+      id: b.id, title: b.title, author: b.author, coverHtml: U.cover(b),
+      spineColor: root.IFCovers.style(b.id).spine, thickness: 34 + Math.round((b.pages || 200) / 9),
+    });
+    const bought = fresh.bookIds.map(D.bookById).filter(Boolean);
+    if (!bought.length) return;
+    /* What is already on the shelf: books from this reader's earlier orders. */
+    let earlier = [];
+    try {
+      const orders = await api.orders.list();
+      const ids = [...new Set(orders.filter((o) => o.id !== order.id).flatMap((o) => o.lines.map((l) => l.bookId)))];
+      earlier = ids.filter((id) => !fresh.bookIds.includes(id)).map(D.bookById).filter(Boolean);
+    } catch { /* a guest has no earlier orders to show */ }
+    if (location.hash !== `#/order/${order.id}` || main.querySelector('.page') !== page) return;
+    /* The confirmation sits under the page's back bar, above the heading it replaces. */
+    const slot = document.createElement('div');
+    slot.className = 'cf-slot';
+    const bar = page.querySelector('.pg-bar');
+    if (bar) bar.after(slot); else page.prepend(slot);
+    const physical = order.lines.filter((l) => l.format !== 'ebook');
+    const days = physical.reduce((most, l) => Math.max(most, l.days || 0), 0);
+    const run = root.IFConfirm.play({
+      newlyPurchasedBooks: bought.map(asBook),
+      previousBooks: earlier.map(asBook),
+      revealTarget: slot,
+      confirmation: {
+        title: 'Order Confirmed',
+        copy: physical.length
+          ? 'Your order has been placed successfully. We will notify you when your items are shipped.'
+          : 'Your order has been placed successfully. Your download link is on its way to your email.',
+        eta: physical.length && days ? `Arriving by ${U.dayText(days)}` : '',
+        orderId: order.id,
+        shopHref: '#/books',
+        items: bought.map((b) => ({ title: b.title, meta: b.author, coverHtml: U.cover(b) })),
+      },
+    });
+    confirmRun = run;
+    if (run.timeline) page.classList.add('cf-fresh');
   }
 
   function updateCount() {
@@ -498,14 +561,6 @@
       state.cart.forEach((l) => { if (el.checked) delete l.selected; else l.selected = false; });
       cartChanged();
     },
-    /* Moves a book from the cart to the saved books, so it is kept but no longer counted. */
-    'save-for-later': (el) => {
-      const [line] = state.cart.splice(Number(el.dataset.index), 1);
-      if (!line) return;
-      if (!state.favourites.includes(line.bookId)) toggleFav(line.bookId);
-      cartChanged();
-      U.toast('Moved to your saved books.');
-    },
     remove: (el) => {
       state.cart.splice(Number(el.dataset.index), 1);
       cartChanged();
@@ -646,6 +701,18 @@
       state.coupon = state.coupon === D.OFFER.code ? '' : D.OFFER.code;
       showCart();
     },
+    'ck-offer': async (el) => {
+      const form = el.closest('form');
+      if (D.discountFor(U.chosen(), state.coupon)) state.coupon = '';
+      else {
+        const quote = await api.price({ lines: U.chosen(), coupon: D.OFFER.code });
+        if (quote.coupon.status !== 'applied') { U.toast(quote.coupon.message || 'That discount code is not valid.'); return; }
+        state.coupon = quote.coupon.code;
+      }
+      U.persist();
+      $('#summary').innerHTML = V.summaryHtml();
+      refreshCheckoutPhone(form);
+    },
     'ck-edit': (el) => {
       const form = el.closest('form');
       form.dataset.step = 'review';
@@ -687,8 +754,8 @@
       } catch (error) { U.toast(apiMessage(error)); }
     },
     'order-pay': (el) => {
-      const order = state.orderView;
-      if (order && order.id === el.dataset.order) openPayment({ orderId: order.id, payment: { amount: order.total, method: order.payment.method } });
+      const order = [state.orderView, ...(state.myOrders || [])].find((x) => x && x.id === el.dataset.order);
+      if (order) openPayment({ orderId: order.id, payment: { amount: order.total, method: order.payment.method } });
     },
     'pay-fail': async (el) => {
       try {
@@ -701,20 +768,7 @@
       await api.orders.advance(el.dataset.order);
       await navigate({ keepPlace: true });
     },
-    'order-cancel': async (el) => {
-      if (!el.dataset.armed) {
-        el.dataset.armed = '1';
-        const label = el.querySelector('span') || el;
-        label.textContent = 'Tap again to cancel';
-        setTimeout(() => { delete el.dataset.armed; label.textContent = 'Cancel order'; }, 4000);
-        return;
-      }
-      try {
-        const cancelled = await api.orders.cancel(el.dataset.order);
-        U.toast(cancelled.refundOwed ? `Your order is cancelled. ${U.money(cancelled.refundOwed)} will go back to your original payment method.` : 'Your order is cancelled.');
-      } catch (error) { U.toast(apiMessage(error)); }
-      await navigate({ keepPlace: true });
-    },
+    'order-cancel': (el) => { location.hash = `#/cancel/${el.dataset.order}`; },
     'write-review': (el) => openReviewForm(el.dataset.book),
     /* The form dropdown: shows the choice on its button, keeps it in the hidden input, and closes the list. */
     'pick-field': (el) => {
@@ -926,6 +980,47 @@
 
   document.getElementById('sheet').addEventListener('close', () => { signin.then = ''; });
 
+  /* Phones: a bottom sheet follows the finger when its top is dragged down, and closes if pulled far or flicked. */
+  (function dragToClose(sheet) {
+    let drag = null;
+    let dragged = false;
+    const phoneSheet = () => root.innerWidth < 720 && !sheet.classList.contains('is-popup') && !sheet.classList.contains('is-full');
+    const settle = () => { sheet.style.transition = ''; sheet.style.translate = ''; };
+    sheet.addEventListener('pointerdown', (event) => {
+      dragged = false;
+      if (!event.isPrimary || !phoneSheet() || !event.target.closest('.sheet-head') || event.target.closest('button, a, input')) return;
+      drag = { id: event.pointerId, from: event.clientY, at: performance.now(), dy: 0 };
+      sheet.setPointerCapture(event.pointerId);
+      sheet.style.transition = 'none';
+    });
+    sheet.addEventListener('pointermove', (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      drag.dy = Math.max(0, event.clientY - drag.from);
+      if (drag.dy > 4) dragged = true;
+      sheet.style.translate = `0 ${drag.dy}px`;
+    });
+    const release = (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const { dy, at } = drag;
+      drag = null;
+      sheet.style.transition = '';
+      const flicked = dy > 56 && dy / (performance.now() - at) > 0.6;
+      if (event.type === 'pointerup' && (dy > Math.min(120, sheet.offsetHeight / 3) || flicked)) {
+        /* Carry on downwards from where the finger let go, then close. */
+        sheet.style.translate = `0 ${sheet.offsetHeight}px`;
+        setTimeout(() => { U.closeSheet(); setTimeout(settle, 250); }, 200);
+      } else settle();
+    };
+    sheet.addEventListener('pointerup', release);
+    sheet.addEventListener('pointercancel', release);
+    /* The click that ends a drag lands on the sheet itself, which would read as a tap outside it. */
+    sheet.addEventListener('click', (event) => {
+      if (!dragged) return;
+      dragged = false;
+      event.stopPropagation();
+    }, true);
+  })(document.getElementById('sheet'));
+
   function showSignIn() {
     U.openSheet('Sign in', V.signInHtml({ mode: signin.mode, guest: signin.then === 'checkout' }), { popup: true });
     focusSignInField();
@@ -952,7 +1047,12 @@
     $('#sheet input')?.focus();
   }
 
+  /* The order that was just placed, so the confirmation can play once its page is on screen. */
+  let freshOrder = null;
+
   function finishOrder(orderId) {
+    freshOrder = { orderId, bookIds: [...new Set(U.chosen().map((l) => l.bookId))] };
+    loadConfirm();
     state.cart = state.cart.filter((l) => l.selected === false);
     state.cart.forEach((l) => delete l.selected);
     state.coupon = '';
@@ -1001,9 +1101,20 @@
     const read = (name) => (form.elements[name] ? form.elements[name].value.trim() : '');
     const values = { name: read('name'), email: read('email'), phone: read('phone'), address: read('address'), address2: read('address2'), city: read('city'), pincode: read('pincode') };
     form.querySelector('.ck-body').innerHTML = V.addressBox(values, physical);
-    form.querySelector('.ck-change').textContent = form.querySelector('.ck-empty') ? 'Add' : 'Change';
+    const change = form.querySelector('.ck-change');
+    const adding = Boolean(form.querySelector('.ck-empty'));
+    change.innerHTML = U.editGlyph(adding);
+    change.setAttribute('aria-label', `${adding ? 'Add' : 'Change'} ${physical ? 'delivery address' : 'your details'}`);
     const extra = form.querySelector('.ck-extra');
     if (extra) extra.innerHTML = V.checkoutExtras();
+    refreshPayStep(form);
+  }
+
+  /* The offer and the total on the payment step follow the pincode and the code. */
+  function refreshPayStep(form) {
+    form.querySelector('.pay-offer').innerHTML = V.payOffer();
+    form.querySelector('.pay-bar').innerHTML = V.payBar();
+    form.querySelector('.ck-bar-total strong').textContent = form.querySelector('.pay-total b').textContent;
   }
 
   async function placeOrder(form) {
@@ -1013,9 +1124,10 @@
     }
     const values = validateDetails(form);
     if (!values) return;
-    const submit = form.querySelector('.checkout-submit');
-    submit.disabled = true;
-    submit.textContent = 'Placing your order…';
+    /* Phones pay from the chosen option's own button; wider screens use the one below the form. */
+    const submits = [...form.querySelectorAll('.checkout-submit, .pay-now')];
+    const labels = submits.map((button) => button.textContent);
+    submits.forEach((button) => { button.disabled = true; button.textContent = 'Placing your order…'; });
     try {
       const placed = await api.checkout({
         lines: U.chosen().map(({ bookId, format, qty }) => ({ bookId, format, qty })),
@@ -1046,8 +1158,7 @@
       });
       if (first) first.focus(); else U.toast(apiMessage(error));
     } finally {
-      submit.disabled = false;
-      submit.textContent = 'Place order';
+      submits.forEach((button, i) => { button.disabled = false; button.textContent = labels[i]; });
     }
   }
 
@@ -1125,6 +1236,40 @@
         const note = $(`#e-ret-${name}`);
         if (note) { note.textContent = message; note.hidden = false; }
       });
+      if (!Object.keys(fields).length) U.toast(apiMessage(error));
+    }
+  }
+
+  /* Picking a reason clears the "Choose a reason" message straight away. */
+  document.addEventListener('change', (event) => {
+    if (event.target.matches('[data-form="cancel"] input[name=reason]')) $('#e-cx-reason').hidden = true;
+  });
+
+  async function postCancel(form) {
+    const button = form.querySelector('button[type=submit]');
+    const show = (name, message) => {
+      const note = $(`#e-cx-${name}`);
+      if (note) { note.textContent = message; note.hidden = !message; }
+      return note;
+    };
+    const reason = (form.querySelector('input[name=reason]:checked') || {}).value || '';
+    show('reason', '');
+    show('note', '');
+    if (!reason) {
+      show('reason', 'Choose a reason.').scrollIntoView({ block: 'center' });
+      return;
+    }
+    button.disabled = true;
+    try {
+      const cancelled = await api.orders.cancel(form.dataset.order, { reason, note: form.elements.note.value });
+      /* Replace, so Back does not return to a cancel form for an order that is already cancelled. */
+      if (cameFrom === '#/orders') history.back();
+      else location.replace('#/orders');
+      U.toast(cancelled.refundOwed ? `Your order is cancelled. ${U.money(cancelled.refundOwed)} will go back to your original payment method.` : 'Your order is cancelled.');
+    } catch (error) {
+      button.disabled = false;
+      const fields = (error && error.fields) || {};
+      Object.entries(fields).forEach(([name, message]) => show(name, message));
       if (!Object.keys(fields).length) U.toast(apiMessage(error));
     }
   }
@@ -1274,7 +1419,7 @@
       await api.auth.verify({ ...(signin.mode === 'email' ? { email: signin.email } : { phone: signin.phone }), code: input.value });
       stopCodeHelpers();
       form.querySelector('[data-otp]')?.classList.add('is-ok');
-      if (!calm) await new Promise((resolve) => { setTimeout(resolve, 520); });
+      if (!calm) await new Promise((resolve) => { setTimeout(resolve, 950); });
       U.closeSheet();
       U.toast('You are signed in.');
       await navigate({ keepPlace: true });
@@ -1364,7 +1509,7 @@
     event.preventDefault();
     const form = event.target;
     const handlers = {
-      checkout: placeOrder, news: subscribe, gateway: payNow, 'signin-phone': sendCode, 'signin-code': verifyCode, review: postReview, contact: postMessage, feedback: postFeedback, profile: saveProfile, address: saveAddress, return: postReturn,
+      checkout: placeOrder, news: subscribe, gateway: payNow, 'signin-phone': sendCode, 'signin-code': verifyCode, review: postReview, contact: postMessage, feedback: postFeedback, profile: saveProfile, address: saveAddress, return: postReturn, cancel: postCancel,
     };
     handlers[form.dataset.form]?.(form);
   });
@@ -1379,24 +1524,101 @@
       });
     }
     const y = root.scrollY;
-    syncTabbar();
     if (Math.abs(y - lastY) < 6) return;
     setAccountMenu(false);
     $('#topbar').classList.toggle('hidden', document.body.dataset.page !== 'book' && y > lastY && y > 120);
+    /* The tab bar gets out of the way while reading down and returns on the first scroll up. */
+    tabbar.classList.toggle('is-away', y > lastY && y > 120);
     lastY = y;
   }, { passive: true });
   root.addEventListener('resize', syncBuybar, { passive: true });
 
-  root.addEventListener('hashchange', () => {
+  /* Every page change cross-fades, and on opening a book the tapped cover glides into its place on the book's page.
+     Browsers without view transitions, and readers who ask for less motion, simply change page. */
+  let openedCover = null;
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('a[href^="#/book/"]');
+    if (!link) return;
+    const card = link.closest('.card, .shelf-item, li, article') || link;
+    openedCover = card.querySelector('.card-front, .shelf-cover, .suggest-cover, .lib-cover, .volume');
+  }, true);
+
+  /* Where each page was left, and how deep in history it is, so that Back returns to the same spot. */
+  const leftAt = new Map();
+  let depth = history.state?.depth || 0;
+  history.scrollRestoration = 'manual';
+  history.replaceState({ ...history.state, depth }, '');
+
+  function stepInHistory() {
+    const known = history.state?.depth;
+    const back = known !== undefined && known < depth;
+    depth = known === undefined ? depth + 1 : known;
+    if (known === undefined) history.replaceState({ ...history.state, depth }, '');
+    return back;
+  }
+
+  const bookIn = (url) => (url.match(/#\/book\/([^/]+)$/) || [])[1];
+  const onScreen = (el) => {
+    const box = el.getBoundingClientRect();
+    return box.width > 0 && box.bottom > 0 && box.top < root.innerHeight && box.right > 0 && box.left < root.innerWidth;
+  };
+  /* The cover a book's page is showing: the last slide for an e-book, otherwise whichever is in view. */
+  const stageCover = () => {
+    const chosen = main.querySelector('.stage-dots [aria-selected="true"]');
+    const at = chosen ? [...chosen.parentElement.children].indexOf(chosen) : 0;
+    return main.querySelectorAll('.stage-slide')[at]?.querySelector('.stage-book');
+  };
+
+  /* The page before this one, so a finished form can go back to it instead of adding a second copy. */
+  let cameFrom = '';
+  function changePage(oldURL) {
+    const oldHash = new URL(oldURL).hash;
+    cameFrom = oldHash;
+    /* The animation belongs to the new order's own page; going anywhere else drops it. */
+    if (freshOrder && location.hash !== `#/order/${freshOrder.orderId}`) freshOrder = null;
+    leftAt.set(oldHash, root.scrollY);
+    const back = stepInHistory();
+    const done = () => navigate({ keepPlace: back }).then(() => {
+      if (back) root.scrollTo(0, leftAt.get(location.hash) || 0);
+      main.focus({ preventScroll: true });
+      scheduleOffer();
+    });
+    const tapped = openedCover;
+    openedCover = null;
+    /* The order confirmation has its own animation, so it is not faded as well. */
+    if (!document.startViewTransition || freshOrder
+      || root.matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
+    const opening = bookIn(location.hash);
+    const closing = back ? bookIn(oldHash) : undefined;
+    const from = closing ? stageCover() : opening ? tapped : null;
+    if (from && from.isConnected) from.style.viewTransitionName = 'book-cover';
+    let to = null;
+    const transition = document.startViewTransition(async () => {
+      if (from) from.style.viewTransitionName = '';
+      await done();
+      if (!from) return;
+      to = closing
+        ? [...main.querySelectorAll(`a[href="#/book/${closing}"]`)]
+          .map((link) => link.querySelector('.card-front, .shelf-cover, .volume') || (link.matches('.shelf-cover, .lib-cover, .suggest-cover') ? link : null))
+          .find((el) => el && onScreen(el))
+        : stageCover();
+      if (to) to.style.viewTransitionName = 'book-cover';
+    });
+    /* A second tap skips the running transition; that is not an error. */
+    transition.ready.catch(() => {});
+    return transition.finished.finally(() => { if (to) to.style.viewTransitionName = ''; });
+  }
+
+  root.addEventListener('hashchange', (event) => {
+    tabbar.classList.remove('is-away');
+    confirmRun?.destroy(true);
+    confirmRun = null;
     state.editingAddress = null;
     setAccountMenu(false);
     U.closeSheet();
     root.IFReader.close();
     $('#topbar').classList.remove('hidden');
-    navigate().then(() => {
-      main.focus({ preventScroll: true });
-      scheduleOffer();
-    });
+    changePage(event.oldURL);
   });
 
   document.querySelectorAll('[data-icon]').forEach((el) => el.insertAdjacentHTML('afterbegin', U.icon(el.dataset.icon)));

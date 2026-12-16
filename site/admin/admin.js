@@ -128,7 +128,7 @@
     payments: { tab: 'cod' },
   };
 
-  const head = (title, note, actions = '') => `<div class="head"><div><h1>${title}</h1>${note ? `<p>${note}</p>` : ''}</div>${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
+  const head = (title, note, actions = '') => `<div class="head"><div class="head-text"><h1>${title}</h1>${note ? `<p>${note}</p>` : ''}</div>${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
   const searchField = (key, value, label) => `<label class="field search">${icon('search')}<span class="sr-only">${label}</span>
     <input type="search" data-search="${key}" value="${esc(value)}" placeholder="${label}" autocomplete="off"></label>`;
   const select = (key, value, label, options) => `<label><span class="sr-only">${label}</span><select class="select" data-select="${key}">
@@ -142,6 +142,9 @@
     el.hidden = !subnav;
     el.innerHTML = subnav ? `<h2>${title}</h2><div role="tablist" aria-orientation="vertical">${subnav.items.map(([value, label, count]) => `
       <button type="button" role="tab" class="sub-item" data-action="tab" data-key="${subnav.key}" data-value="${value}" aria-selected="${value === subnav.current}">${label}${count === undefined ? '' : `<span class="num">${count}</span>`}</button>`).join('')}</div>` : '';
+    /* Where the second sidebar stands in for the page heading, the page's buttons move there too. */
+    const actions = subnav && $('#main .head .actions');
+    if (actions) el.append(actions.cloneNode(true));
     $('.work-body').classList.toggle('has-sub', Boolean(subnav));
   }
 
@@ -149,18 +152,17 @@
   const accountButton = $('#account-btn');
   const accountMenu = $('#account-menu');
   const accountItems = () => [...accountMenu.querySelectorAll('[role=menuitem]')];
-  const item = (glyph, label, attrs, extra = '') => `<button type="button" role="menuitem" class="account-item" tabindex="-1" ${attrs}>${icon(glyph)}<span>${label}</span>${extra}</button>`;
+  const item = (glyph, label, attrs, tone = '') => `<button type="button" role="menuitem" class="account-item ${tone}" tabindex="-1" ${attrs}>${icon(glyph)}<span>${label}</span></button>`;
 
   function renderAccount() {
     $('.account-caret').innerHTML = icon('down');
     accountMenu.innerHTML = `<div class="account-id"><span class="who-mark big" aria-hidden="true">${esc(initials(me.name))}</span>
-        <span class="account-who"><strong>${esc(me.name)}</strong><small>${esc(me.email)}</small><span class="role-chip">${A.ROLES[me.role].label}</span></span></div>
+        <span class="account-who"><span class="account-name"><strong>${esc(me.name)}</strong><span class="role-chip">${A.ROLES[me.role].label}</span></span><small>${esc(me.email)}</small></span></div>
       <div class="account-sep" role="separator"></div>
       ${item('user', 'Your profile', 'data-action="open" data-target="profile:"')}
-      ${item('search', 'Search', 'data-action="palette"', `<kbd>${isMac ? '⌘' : 'Ctrl'} K</kbd>`)}
       <a role="menuitem" class="account-item" tabindex="-1" href="../index.html">${icon('trade')}<span>View storefront</span></a>
       <div class="account-sep" role="separator"></div>
-      ${item('logout', 'Sign out', 'data-action="signout"')}`;
+      ${item('logout', 'Sign out', 'data-action="signout"', 'is-danger')}`;
   }
 
   function openAccount(from = 'first') {
@@ -279,7 +281,7 @@
         <ul class="todo">${store.orders.slice(0, 6).map((o) => `<li><a href="#/orders?open=${o.id}"><span class="dot ${STATUS[o.status][1]}"></span>
           <span><strong>${esc(o.customer)}</strong><small class="num">${o.id} · ${time(o.placed)}</small></span><b class="num">${money(o.total)}</b>${icon('chevron')}</a></li>`).join('')}</ul></section>` : '',
       allowed('sales.view') || allowed('books.view') ? `<section class="panel"><div class="panel-head"><h2>Selling best</h2><p>30 days</p></div>
-        <table><tbody>${best.map(([id, units]) => { const b = D.bookById(id); return `<tr><td><span class="thumb-cell">${thumb(id)}<span><span class="cell-main">${esc(b.title)}</span><span class="cell-sub">${esc(b.author)}</span></span></span></td><td class="r num">${units}</td></tr>`; }).join('')}</tbody></table></section>` : '',
+        <table class="best"><tbody>${best.map(([id, units]) => { const b = D.bookById(id); return `<tr><td><span class="thumb-cell">${thumb(id)}<span><span class="cell-main">${esc(b.title)}</span><span class="cell-sub">${esc(b.author)}</span></span></span></td><td class="r num">${units}</td></tr>`; }).join('')}</tbody></table></section>` : '',
     ].join('');
     return `${head('Overview', D.TODAY.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }))}
       <dl class="strip">${cells.join('')}</dl>
@@ -409,7 +411,7 @@
       ${tabs('reviews', tab, [['pending', 'Waiting', count('pending')], ['approved', 'Approved', count('approved')], ['hidden', 'Hidden', count('hidden')]])}
       <div class="table-wrap"><table><tbody>${list.map((r) => { const b = D.bookById(r.bookId); return `<tr>
         <td><span class="thumb-cell">${thumb(b.id)}<span><span class="cell-main">${esc(b.title)}</span><span class="cell-sub">${esc(r.reviewer)} · ${r.hoursAgo} h ago</span></span></span></td>
-        <td class="hide-sm"><span class="num" aria-label="${r.rating} out of 5">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</span></td>
+        <td class="hide-sm"><span class="stars" role="img" aria-label="${r.rating} out of 5">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</span></td>
         <td class="hide-sm">${esc(r.text)}</td>
         <td class="r"><div class="actions" style="justify-content:flex-end;flex-wrap:nowrap">
           ${r.state === 'approved' ? '' : `<button type="button" class="btn" data-action="review" data-id="${r.id}" data-state="approved">Approve</button>`}
@@ -523,6 +525,8 @@
     recordActivity('Signed out', 'Account menu');
     me = null;
     remembered.clear();
+    /* Ends the analytics session on the server too. Without a server there is none to end. */
+    fetch('/api/session', { method: 'DELETE' }).catch(() => {});
     [drawer, doc, palette].forEach((d) => { if (d.open) d.close(); });
     $('#main').innerHTML = '';
     $('#sub').innerHTML = '';
@@ -1056,7 +1060,7 @@
   /* ---- shell ---- */
   const PAGE_VIEWS = { overview, orders, payments, books, inventory, authors, reviews, offers, staff: staffPage };
   const NAV = [
-    ['', [['overview', 'Overview', 'home']]],
+    ['', [['overview', 'Overview', 'grid']]],
     ['Sell', [['orders', 'Orders', 'orders'], ['payments', 'Payments', 'payments'], ['offers', 'Offers', 'offers'], ['reviews', 'Reviews', 'reviews']]],
     ['Catalogue', [['books', 'Books', 'books'], ['inventory', 'Inventory', 'stock'], ['authors', 'Authors', 'authors']]],
     ['Team', [['staff', 'Staff', 'staff']]],
@@ -1072,6 +1076,9 @@
     $('#nav').innerHTML = NAV.map(([group, links]) => [group, links.filter(([id]) => allowed(PAGE_PERMS[id]))]).filter(([, links]) => links.length).map(([group, links]) => `<div class="side-group">${group ? `<h2>${group}</h2>` : ''}${links.map(([id, label, glyph]) => `
       <a class="side-link" href="#/${id}" ${id === page ? 'aria-current="page"' : ''}>${icon(glyph)}<span class="side-label">${label}</span>${counts[id] ? `<span class="side-count num">${counts[id]}</span>` : ''}</a>`).join('')}</div>`).join('');
     applySide();
+    /* The list scrolls on its own, so the open page is brought into view. */
+    const current = $('#nav [aria-current="page"]');
+    if (current) current.scrollIntoView({ block: 'nearest' });
   }
 
   function render() {
@@ -1397,7 +1404,7 @@
     } else if (el.matches('[data-select]')) {
       const [view, key] = el.dataset.select.split('.');
       ui[view][key] = el.value;
-      if (view === 'reports' || view === 'gst') render();
+      if (['reports', 'gst', 'analytics'].includes(view)) render();
       else renderList();
     } else if (el.id === 'restore-file' && el.files && el.files.length) {
       previewRestore(el);
@@ -1488,8 +1495,8 @@
     const read = $('#chart-read');
     if (!read) return;
     if (!column) { read.textContent = read.dataset.idle; return; }
-    const [date, revenue, count] = column.dataset.chart.split('|');
-    read.innerHTML = `<strong>${date}</strong> · ${revenue} from ${count}`;
+    const [date, value, count] = column.dataset.chart.split('|');
+    read.innerHTML = `<strong>${date}</strong> · ${value}${count ? ` from ${count}` : ''}`;
   });
 
   Object.assign(LISTS, { orders: ordersList, books: booksList, inventory: stockList, payments: paymentsList });
@@ -1499,10 +1506,10 @@
   });
 
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-  $('.side-search').innerHTML = `${icon('search')}<span>Search</span><kbd>${isMac ? '⌘' : 'Ctrl'} K</kbd>`;
+  $('.side-store').innerHTML = `${icon('external')}<span class="side-label">View storefront</span>`;
   $('.bar-menu').innerHTML = icon('menu');
   $('.bar-collapse').innerHTML = icon('panel');
-  $('.bar-search').innerHTML = icon('search');
+  $('.bar-search').innerHTML = `${icon('search')}<span>Search orders, books and pages</span><kbd>${isMac ? '⌘' : 'Ctrl'} K</kbd>`;
   window.addEventListener('hashchange', () => { if (me) navigate(); });
   /* The store is open in another tab: an order or review arrives, or stock changes. */
   let reload = 0;

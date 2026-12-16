@@ -387,12 +387,25 @@
     return orders.filter((o) => isMine(o, session)).map(publicOrder);
   }
 
-  async function cancelOrder(id) {
+  const CANCEL_REASONS = {
+    delayed: 'Delivery is taking too long', wrong_format: 'Wrong book or format ordered', duplicate: 'Duplicate order',
+    not_needed: 'Book not required anymore', payment: 'Cash or payment issue', mistake: 'Ordered by mistake',
+    address: 'Want to change the delivery address',
+  };
+
+  /* The store always sends a reason; it stays optional here so older callers can still cancel. */
+  async function cancelOrder(id, { reason = '', note = '' } = {}) {
     await pause('write');
     const db = read();
     const order = db.orders.find((o) => o.id === id);
     if (!order || !ownsOrder(order, db.session)) throw new ApiError('not_found', 'We could not find that order.', 404);
     if (!CANCELLABLE.includes(order.status)) throw new ApiError('not_cancellable', 'This order has already left the warehouse.', 409);
+    const text = String(note || '').trim();
+    const fields = {};
+    if (reason && !Object.hasOwn(CANCEL_REASONS, reason)) fields.reason = 'Choose a reason.';
+    if (text.length > 300) fields.note = 'Keep this under 300 characters.';
+    if (Object.keys(fields).length) throw new ApiError('invalid', 'Please check the highlighted details.', 422, fields);
+    if (reason) order.cancellation = { reason, reasonLabel: CANCEL_REASONS[reason], note: text };
     order.status = 'cancelled';
     order.events.push({ status: 'cancelled', at: now() });
     /* Cash on delivery and unpaid orders have taken no money, so only an online payment that went through is owed back. */
@@ -655,7 +668,7 @@
   }
 
   const api = {
-    ApiError, DEMO_OTP, RESEND_SECONDS, RETURN_DAYS, RETURN_REASONS, setLatency, setClock, reset,
+    ApiError, DEMO_OTP, RESEND_SECONDS, RETURN_DAYS, RETURN_REASONS, CANCEL_REASONS, setLatency, setClock, reset,
     /* Test helper: behaves like clearing cookies, so the next caller is a different browser. */
     forgetSession: () => { const db = read(); db.session = { guestId: `g-${Math.random().toString(36).slice(2, 10)}`, phone: '', email: '' }; write(db); },
     delivery: async (query) => { await pause('read'); return delivery(query); },

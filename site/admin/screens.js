@@ -520,6 +520,8 @@
       ${table([['Who'], ['What'], ['Where', 'hide-sm'], ['When', 'r']],
         store.activity.map((a) => `<tr><td class="cell-main">${esc(a.who)}</td><td>${esc(a.what)}</td><td class="hide-sm">${esc(a.where)}</td><td class="r num">${when(a.at)}</td></tr>`), 'Nothing has been done yet.')}`;
 
+    root.IFTraffic(app);
+
     /* ---- wiring ---- */
     Object.assign(app.PAGE_VIEWS, { searches, mine, notices, home, activity, gst, inbox, customers, reports, royalties, printruns, trade, submissions, pages, settings });
     Object.assign(app.LISTS, { customers: customerList, reports: reportList });
@@ -527,17 +529,17 @@
     Object.assign(app.DRAWER_PERMS, { 'new-warehouse': 'settings', message: 'messages', customer: 'customers', royalty: 'royalties', 'new-run': 'print', receive: 'print', trade: 'trade', 'new-trade': 'trade', script: 'submissions', page: 'content' });
     Object.assign(app.FORM_PERMS, { warehouse: 'settings', block: 'customers', home: 'content', reply: 'messages', note: 'customers', payout: 'royalties', contract: 'royalties', run: 'print', receive: 'print', trade: 'trade', script: 'submissions', page: 'content', settings: 'settings' });
     Object.assign(app.ACTION_PERMS, { 'export-report': 'sales.view', 'doc-statement': 'royalties', 'doc-mystatement': 'own', 'customer-unblock': 'customers', 'trade-next': 'trade', 'trade-cancel': 'trade', 'export-gst': 'sales.view', 'page-reset': 'content' });
-    const NAMES = { searches: 'Search terms', mine: 'Your books', notices: 'Notifications', home: 'Home page', activity: 'Activity', gst: 'GST report', inbox: 'Messages', customers: 'Customers', reports: 'Sales reports', royalties: 'Royalties', printruns: 'Print runs', trade: 'Trade orders', submissions: 'Submissions', pages: 'Store pages', settings: 'Settings' };
+    const NAMES = { analytics: 'Analytics', searches: 'Search terms', mine: 'Your books', notices: 'Notifications', home: 'Home page', activity: 'Activity', gst: 'GST report', inbox: 'Messages', customers: 'Customers', reports: 'Sales reports', royalties: 'Royalties', printruns: 'Print runs', trade: 'Trade orders', submissions: 'Submissions', pages: 'Store pages', settings: 'Settings' };
     app.PAGES.push(...Object.entries(NAMES));
     const link = (id, glyph) => [id, NAMES[id], glyph];
     const group = (name) => app.NAV.find(([n]) => n === name)[1];
     group('Sell').splice(2, 0, link('trade', 'trade'));
     group('Sell').push(link('customers', 'customers'), link('inbox', 'mail'), link('notices', 'bell'));
-    group('').push(link('mine', 'books'));
+    group('').push(link('analytics', 'trend'), link('mine', 'library'));
     group('Catalogue').splice(2, 0, link('printruns', 'print'));
     group('Catalogue').push(link('submissions', 'submissions'), link('searches', 'search'));
     app.NAV.splice(app.NAV.length - 1, 0, ['Money', [link('reports', 'reports'), link('gst', 'receipt'), link('royalties', 'royalties')]]);
-    group('Team').push(link('home', 'home'), link('pages', 'pages'), link('settings', 'settings'), link('activity', 'history'));
+    group('Team').push(link('home', 'window'), link('pages', 'pages'), link('settings', 'settings'), link('activity', 'history'));
 
     const found = (q, allowedTo, title, items, text, result) => [title, q && allowed(allowedTo) ? items().filter((x) => text(x)).slice(0, 5).map(result) : []];
     app.EXTRA_SEARCH.push(
