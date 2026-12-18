@@ -13,7 +13,7 @@
   const FORMATS = [['all', 'All formats'], ...Object.entries(D.FORMATS).map(([key, f]) => [key, f.label])];
   const filt = { genres: new Set(), formats: new Set(), authors: new Set(), free: false };
   const isFiltered = () => filt.genres.size || filt.formats.size || filt.authors.size || filt.free;
-  const finderChip = (group, value, label, on) => `<button type="button" class="chip finder-filter" data-chip="${group}" data-value="${value}" aria-pressed="${on}">${esc(label)}</button>`;
+  const finderChip = (group, value, label, on, glyph = '') => `<button type="button" class="chip finder-filter${glyph ? ' has-icon' : ''}" data-chip="${group}" data-value="${value}" aria-pressed="${on}">${glyph}${esc(label)}</button>`;
 
   const lower = (text) => text.trim().toLowerCase();
   const fromPrice = (book) => Math.min(...Object.values(book.prices));
@@ -48,8 +48,8 @@
         <div class="finder-filter-row finder-genres" role="group" aria-label="Genre">
           <span class="finder-filter-label">Genre</span>
           <div class="finder-filter-options">
-            ${finderChip('genres', 'all', 'All genres', !filt.genres.size)}
-            ${GENRES.map((genre) => finderChip('genres', genre, genre, filt.genres.has(genre))).join('')}
+            ${finderChip('genres', 'all', 'All genres', !filt.genres.size, U.genreIcon('All'))}
+            ${GENRES.map((genre) => finderChip('genres', genre, genre, filt.genres.has(genre), U.genreIcon(genre))).join('')}
           </div>
         </div>
         <div class="finder-filter-row finder-formats" role="group" aria-label="Format">

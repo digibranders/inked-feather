@@ -373,7 +373,7 @@
   const HEADINGS = { all: 'Books', hardcover: 'Hardcovers', paperback: 'Paperbacks', ebook: 'E-books' };
 
   const subjectTab = (genre) => `<button type="button" class="subject" data-action="filter" data-group="genre" data-value="${genre}"
-    aria-pressed="${state.filters.genres.length ? state.filters.genres.includes(genre) : state.filters.genre === genre}">${genre === 'All' ? 'All subjects' : genre}</button>`;
+    aria-pressed="${state.filters.genres.length ? state.filters.genres.includes(genre) : state.filters.genre === genre}">${U.genreIcon(genre)}${genre === 'All' ? 'All subjects' : genre}</button>`;
 
   /* A menu button with its own list, in place of the system select. */
   const dropdown = (name, label, options) => {
@@ -394,11 +394,11 @@
 
   /* The filter sheet: raised chips that press in when chosen, and a live count on the button. */
   function filterSheet() {
-    const chip = (group, value, label, on, photo = '') => `<button type="button" class="fs-chip${photo ? ' fs-chip-person' : ''}" data-action="fchip" data-group="${group}" data-value="${esc(value)}" aria-pressed="${on}">${photo ? `<img src="${photo}" alt="" width="28" height="28" loading="lazy" decoding="async">` : ''}${esc(label)}</button>`;
+    const chip = (group, value, label, on, photo = '', icon = '') => `<button type="button" class="fs-chip${photo ? ' fs-chip-person' : ''}" data-action="fchip" data-group="${group}" data-value="${esc(value)}" aria-pressed="${on}">${photo ? `<img src="${photo}" alt="" width="28" height="28" loading="lazy" decoding="async">` : icon}${esc(label)}</button>`;
     const f = state.filters;
     const n = filteredBooks().length;
     return `<div class="fs">
-      <section class="fs-group"><h3>Subject</h3><div class="fs-chips">${GENRES.filter((g) => g !== 'All').map((g) => chip('genres', g, g, f.genres.includes(g))).join('')}</div></section>
+      <section class="fs-group"><h3>Subject</h3><div class="fs-chips">${GENRES.filter((g) => g !== 'All').map((g) => chip('genres', g, g, f.genres.includes(g), '', U.genreIcon(g))).join('')}</div></section>
       <section class="fs-group"><h3>Format</h3><div class="fs-chips">${Object.entries(D.FORMATS).map(([key, fm]) => chip('formats', key, fm.label, f.formats.includes(key))).join('')}</div></section>
       <section class="fs-group"><h3>Author</h3><div class="fs-chips">${D.AUTHORS.map((a) => chip('authors', a.name, a.name, f.authors.includes(a.name), a.photo || `assets/authors/${a.id}.webp`)).join('')}</div></section>
       <section class="fs-group"><h3>Reading</h3><div class="fs-chips">${chip('free', 'free', 'Free to read', f.free)}</div></section>
