@@ -179,5 +179,19 @@
   /* The books that are ticked in the cart: only these are priced, checked out and removed after an order. */
   const chosen = () => state.cart.filter((l) => l.selected !== false);
 
-  root.IFUI = { persist, chosen, state, esc, face, money, dayText, icon, editGlyph, cover, volume, bookCard, rating, openSheet, closeSheet, toast };
+  /* Small flat icons for each subject, drawn in the shop's colours. */
+  const svg = (body) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${body}</svg>`;
+  const GENRE_ICONS = {
+    All: svg('<rect x="3" y="14.5" width="18" height="5.5" rx="1.2" fill="#162b52"/><rect x="5" y="9" width="15" height="5.5" rx="1.2" fill="#9a7b45"/><rect x="4" y="3.5" width="13" height="5.5" rx="1.2" fill="#c0392b"/><path d="M6 17.3h5M8 11.8h5M7 6.3h4" stroke="#fff" stroke-opacity=".7" stroke-width="1.2" stroke-linecap="round"/>'),
+    Fiction: svg('<rect x="5" y="2.5" width="14" height="19" rx="2.2" fill="#3b82c4"/><rect x="5" y="2.5" width="3" height="19" rx="1.4" fill="#1d5a96"/><path d="m13.5 7.5.9 2.2 2.3.2-1.8 1.5.6 2.3-2-1.3-2 1.3.6-2.3-1.8-1.5 2.3-.2z" fill="#f4b400"/>'),
+    Travel: svg('<path d="M21.5 2.8 2.8 10.4l6.6 2.6z" fill="#3b82c4"/><path d="M21.5 2.8 9.4 13l2.6 8z" fill="#1d5a96"/><path d="m9.4 13 3.2 3.4" stroke="#fff" stroke-opacity=".6" stroke-width="1.2" stroke-linecap="round"/>'),
+    Poetry: svg('<path d="M20.5 2.5C13 2.5 7.8 7.6 6.8 15.4l2.3.6c.9-3.6 3.6-6.2 8-7.3-3 2-5 4.6-6 7.7l2.2.6c1.2-4.7 4.2-8.3 7.2-14.5z" fill="#1f9d68"/><path d="M6.8 15.4 3.5 21.5" stroke="#162b52" stroke-width="1.8" stroke-linecap="round"/>'),
+    Children: svg('<ellipse cx="12" cy="9.5" rx="6.3" ry="7.2" fill="#e5484d"/><path d="m10 16.3 2 2.4 2-2.4z" fill="#c43a3f"/><path d="M12 18.7c-1.6 1.3 1.6 2.1 0 3.4" fill="none" stroke="#162b52" stroke-width="1.2" stroke-linecap="round"/><ellipse cx="9.4" cy="6.6" rx="1.4" ry="2.2" transform="rotate(25 9.4 6.6)" fill="#fff" fill-opacity=".4"/>'),
+    Memoir: svg('<rect x="5" y="2.5" width="14" height="19" rx="2" fill="#8a5a3c"/><rect x="5" y="2.5" width="2.6" height="19" rx="1.2" fill="#6e4529"/><rect x="10" y="8" width="6" height="1.7" rx=".85" fill="#f1d9a0"/><rect x="10" y="11.5" width="4" height="1.7" rx=".85" fill="#f1d9a0"/><path d="M15 2.5v7l1.7-1.3 1.7 1.3v-7z" fill="#e5484d"/>'),
+    'Non-fiction': svg('<path d="M12 2.2a6.6 6.6 0 0 0-3.7 12c.7.5 1.1 1.3 1.1 2.1h5.2c0-.8.4-1.6 1.1-2.1A6.6 6.6 0 0 0 12 2.2z" fill="#f4b400"/><path d="M9.6 6.2a3.6 3.6 0 0 1 2.6-1.4" stroke="#fff" stroke-opacity=".7" stroke-width="1.3" stroke-linecap="round" fill="none"/><rect x="9" y="17.6" width="6" height="1.9" rx=".95" fill="#162b52"/><rect x="10" y="20.2" width="4" height="1.6" rx=".8" fill="#162b52"/>'),
+    History: svg('<path d="M6.5 3.5h11v2c0 3-3 4.4-4 6.5 1 2.1 4 3.5 4 6.5v2h-11v-2c0-3 3-4.4 4-6.5-1-2.1-4-3.5-4-6.5z" fill="#f1d9a0" stroke="#162b52" stroke-width="1.4" stroke-linejoin="round"/><path d="M8.2 19.5c.5-2 2-3 3.8-3s3.3 1 3.8 3z" fill="#c9962b"/><rect x="5" y="2" width="14" height="2.2" rx="1.1" fill="#162b52"/><rect x="5" y="19.8" width="14" height="2.2" rx="1.1" fill="#162b52"/>'),
+  };
+  const genreIcon = (genre) => (GENRE_ICONS[genre] ? `<span class="genre-icon">${GENRE_ICONS[genre]}</span>` : '');
+
+  root.IFUI = { persist, chosen, state, esc, face, money, dayText, icon, editGlyph, cover, volume, bookCard, rating, openSheet, closeSheet, toast, genreIcon };
 })(window);
