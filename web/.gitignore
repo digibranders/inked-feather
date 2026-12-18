@@ -1,0 +1,12 @@
+node_modules
+.next
+next-env.d.ts
+# Copied from ../site by scripts/sync-engine.mjs
+public/assets
+public/css
+public/js
+public/vendor
+public/admin
+shell
+tsconfig.tsbuildinfo
+AGENTS.md

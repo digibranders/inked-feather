@@ -18,6 +18,17 @@
         "4180"
       ],
       "port": 4180
+    },
+    {
+      "name": "nextjs",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "web",
+        "run",
+        "dev"
+      ],
+      "port": 3100
     }
   ]
 }

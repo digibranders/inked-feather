@@ -1,0 +1,25 @@
+{
+  "name": "inked-feather-web",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "sync": "node scripts/sync-engine.mjs",
+    "predev": "npm run sync",
+    "dev": "next dev -p 3100",
+    "prebuild": "npm run sync",
+    "build": "next build",
+    "start": "next start -p 3100",
+    "lint": "next typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "^16.5.3",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.6.0"
+  }
+}
