@@ -98,7 +98,7 @@
   /* cloth: the binding. ink: title and border. frame: the shape of the picture. stage: the glow behind the book. */
   const STYLE = {
     'that-opd-patient': { cloth: '#1b2433', ink: '#e9e0cf', frame: 'arch', spine: '#1b2433', stage: '#1a2536' },
-    'last-breaths': { cloth: '#4a3358', ink: '#f3e3d8', frame: 'oval', spine: '#4a3358', stage: '#6c3f5a' },
+    'last-breaths': { cloth: '#050a11', ink: '#f3e3d8', frame: 'oval', spine: '#050a11', stage: '#6c3f5a', spineArt: 'assets/spines/last-breaths.webp' },
     'please-god': { cloth: '#1a1610', ink: '#e8c46a', frame: 'arch', spine: '#1a1610', stage: '#3a2d12' },
     'salt-road': { cloth: '#e8d7b0', ink: '#3a2a18', frame: 'oval', spine: '#e8d7b0', stage: '#7c3a20' },
     'night-ferry': { cloth: '#14464f', ink: '#f3e7c8', frame: 'arch', spine: '#14464f', stage: '#0b3a46' },
