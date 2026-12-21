@@ -1608,7 +1608,7 @@
 
   /* The offer card: small label, framed picture, headline, code line, bold line, one button. */
   function offer() {
-    const shown = ['night-ferry', 'salt-road', 'attar'].map((id) => cover(D.bookById(id))).join('');
+    const shown = ['last-breaths', 'that-opd-patient', 'please-god'].map((id) => cover(D.bookById(id))).join('');
     return `<button type="button" class="offer-close" data-action="close-offer" aria-label="Close offer"><span>${icon('close')}</span></button>
       <p class="offer-eyebrow">Opening offer · sample</p>
       <div class="offer-frame" aria-hidden="true"><span class="snowfall"></span>${shown}</div>
