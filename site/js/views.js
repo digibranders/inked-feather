@@ -85,8 +85,8 @@
   /* One book on the shelf: its spine, and its cover for when it is pulled forward. */
   function shelfBook(b, i) {
     const s = root.IFCovers.style(b.id);
-    return `<li class="shelf-item" data-book="${b.id}" style="--i:${i};--h:${90 + (hash(b.id) % 9)}%;--w:${34 + Math.round(b.pages / 9)}px;--spine:${s.spine};--on-spine:${isLight(s.spine) ? '#2b1d10' : '#e6c67f'};--book:${s.stage}">
-      <button type="button" class="spine" data-action="shelf-pick" data-book="${b.id}" aria-pressed="false" aria-label="${esc(b.title)}, ${esc(b.author)}">
+    return `<li class="shelf-item" data-book="${b.id}" style="--i:${i};--h:${90 + (hash(b.id) % 9)}%;--w:${s.spineArt ? 36 : 34 + Math.round(b.pages / 9)}px;--spine:${s.spine};--on-spine:${isLight(s.spine) ? '#2b1d10' : '#e6c67f'};--book:${s.stage}">
+      <button type="button" class="spine${s.spineArt ? ' has-art' : ''}"${s.spineArt ? ` style="--spine-art:url(../${s.spineArt})"` : ''} data-action="shelf-pick" data-book="${b.id}" aria-pressed="false" aria-label="${esc(b.title)}, ${esc(b.author)}">
         <span class="spine-title">${esc(b.title)}</span><span class="spine-author">${esc(b.author.length > 22 ? b.author.split(' ').pop() : b.author)}</span></button>
       <a class="shelf-cover" href="#/book/${b.id}" tabindex="-1" aria-hidden="true">${cover(b)}</a></li>`;
   }

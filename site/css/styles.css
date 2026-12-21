@@ -2825,3 +2825,9 @@ details[open] > :not(summary) { animation: soft-in .25s ease both; }
   .finder-filter.has-icon { gap: 6px; }
 }
 @media (max-width: 359px) { .finder-genres .finder-filter-options { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* A book with a photographed spine shows it as printed; the written title stays for screen readers. */
+.spine.has-art { overflow: hidden; }
+.spine.has-art::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: #050a11 var(--spine-art) center / auto 100% no-repeat; }
+.spine.has-art::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(90deg, rgb(0 0 0 / 30%), rgb(255 255 255 / 14%) 9%, transparent 30%, rgb(255 255 255 / 8%) 52%, transparent 70%, rgb(0 0 0 / 34%)); pointer-events: none; }
+.spine.has-art .spine-title, .spine.has-art .spine-author { visibility: hidden; }
