@@ -63,6 +63,16 @@
     { id: 'blue-hour', title: 'Blue Hour in Jodhpur', author: 'Kabir Anand', genre: 'Poetry', pages: 88, year: 2025,
       blurb: 'Poems written from rooftops in the half hour when the old city turns the colour of its walls.',
       prices: { paperback: 275, ebook: 129 }, stock: { paperback: [95, 73, 84, 42] } },
+    { id: 'that-opd-patient', title: 'That OPD Patient', author: 'Syeda Farhana Firdous Razvi', genre: 'Fiction', pages: 288, year: 2026, seed: 45, latest: true,
+      blurb: 'A doctor in a hospital outpatient clinic, a patient she cannot forget, and a note that says: Stop treating him.',
+      prices: { hardcover: 599, paperback: 349, ebook: 149 }, stock: { hardcover: [40, 36, 22, 14], paperback: [160, 140, 120, 80] } },
+    { id: 'last-breaths', title: 'The Last Breaths That We Shared', author: 'Syeda Farhana Firdous Razvi', genre: 'Fiction', pages: 264, year: 2026, seed: 46, latest: true,
+      isbn: '9789347975745', publisher: 'Caitanya Publishing House', mrp: 495,
+      blurb: 'What if love finds us when time has already begun to leave? A story of borrowed identities and fragile bodies, of truth that arrives too late and grief that sits beside devotion, where life begins just as endings feel most final.',
+      prices: { paperback: 395 }, stock: { paperback: [150, 130, 110, 70] } },
+    { id: 'please-god', title: 'Please God, One Chance!', author: 'Syeda Farhana Firdous Razvi', genre: 'Fiction', pages: 302, year: 2026, seed: 47, latest: true,
+      blurb: 'A novel of a woman on her knees on an empty bridge, asking for one more chance to put things right.',
+      prices: { hardcover: 619, paperback: 369, ebook: 149 }, stock: { hardcover: [34, 28, 18, 10], paperback: [140, 120, 100, 64] } },
     { id: 'cloud-collector', title: 'The Cloud Collector', author: 'Ritu Bora', genre: 'Children', pages: 64, year: 2026,
       blurb: 'Mimi keeps clouds in jam jars, until the village runs short of rain.',
       prices: { hardcover: 499, paperback: 299 }, stock: { hardcover: [26, 25, 27, 13], paperback: [102, 78, 80, 45] } },
@@ -203,6 +213,9 @@
 
   /* Sample profiles, to be replaced with each author's own words and photograph. */
   const AUTHORS = [
+    { id: 'syeda-farhana-razvi', name: 'Syeda Farhana Firdous Razvi', from: 'India', writes: 'Fiction',
+      quote: 'Stop treating him.',
+      bio: ['Syeda Farhana Firdous Razvi writes novels about illness, love and the choices people make under pressure.', 'Her books include That OPD Patient, The Last Breaths That We Shared and Please God, One Chance!', 'This profile is a placeholder, to be replaced with the author’s own words and photograph.'] },
     { id: 'meera-raghavan', name: 'Meera Raghavan', from: 'Bhuj, Gujarat', writes: 'Fiction and poetry',
       quote: 'I write about work that is counted by someone else.',
       bio: ['Meera Raghavan grew up near the salt flats of Kutch and spent eight years keeping accounts for a cooperative before writing about them.', 'Her fiction and poems return to the same question: who does the counting, and who is only counted.'] },

@@ -97,6 +97,9 @@
 
   /* cloth: the binding. ink: title and border. frame: the shape of the picture. stage: the glow behind the book. */
   const STYLE = {
+    'that-opd-patient': { cloth: '#1b2433', ink: '#e9e0cf', frame: 'arch', spine: '#1b2433', stage: '#1a2536' },
+    'last-breaths': { cloth: '#4a3358', ink: '#f3e3d8', frame: 'oval', spine: '#4a3358', stage: '#6c3f5a' },
+    'please-god': { cloth: '#1a1610', ink: '#e8c46a', frame: 'arch', spine: '#1a1610', stage: '#3a2d12' },
     'salt-road': { cloth: '#e8d7b0', ink: '#3a2a18', frame: 'oval', spine: '#e8d7b0', stage: '#7c3a20' },
     'night-ferry': { cloth: '#14464f', ink: '#f3e7c8', frame: 'arch', spine: '#14464f', stage: '#0b3a46' },
     'attar': { cloth: '#7b1f3a', ink: '#f7e6d2', frame: 'oval', spine: '#7b1f3a', stage: '#62132c' },
@@ -146,7 +149,7 @@
   const art = (id) => `<svg viewBox="0 0 400 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${ART[id] ? ART[id]() : ''}</svg>`;
 
   /* Photographic covers, where we have them. Any book without one keeps its drawn cover. */
-  const PHOTOS = new Set(['attar', 'backwater-hours', 'biryani-years', 'blue-hour', 'boy-painted-boats', 'chai-before-dawn', 'cinema-kozhikode', 'clerks-daughter', 'cloud-collector', 'coconut-almanac', 'counting-fireflies', 'desert-hours', 'forgotten-kingdoms', 'fort-and-river', 'ghats-of-banaras', 'ghazal-dying-city', 'grand-trunk', 'hornbill-sleeps', 'last-local', 'last-tea-garden', 'mango-letters', 'monsoon-fox', 'monsoon-ledger', 'night-ferry', 'night-train', 'old-city', 'orange-season', 'paper-kites', 'pepper-road', 'platform-poet', 'quiet-courts', 'rain-kitchen', 'salt-road', 'seven-spices', 'seven-windows', 'small-gods', 'stepwell', 'table-chettinad', 'tea-leaves-thunder', 'threads-of-kutch', 'tide-table', 'tiffin', 'weight-of-rain', 'what-sea-returned']);
+  const PHOTOS = new Set(['that-opd-patient', 'last-breaths', 'please-god', 'attar', 'backwater-hours', 'biryani-years', 'blue-hour', 'boy-painted-boats', 'chai-before-dawn', 'cinema-kozhikode', 'clerks-daughter', 'cloud-collector', 'coconut-almanac', 'counting-fireflies', 'desert-hours', 'forgotten-kingdoms', 'fort-and-river', 'ghats-of-banaras', 'ghazal-dying-city', 'grand-trunk', 'hornbill-sleeps', 'last-local', 'last-tea-garden', 'mango-letters', 'monsoon-fox', 'monsoon-ledger', 'night-ferry', 'night-train', 'old-city', 'orange-season', 'paper-kites', 'pepper-road', 'platform-poet', 'quiet-courts', 'rain-kitchen', 'salt-road', 'seven-spices', 'seven-windows', 'small-gods', 'stepwell', 'table-chettinad', 'tea-leaves-thunder', 'threads-of-kutch', 'tide-table', 'tiffin', 'weight-of-rain', 'what-sea-returned']);
   const photo = (id) => (PHOTOS.has(id) ? `assets/covers/${id}.webp?v=12` : null);
 
   root.IFCovers = { art, style: (id) => STYLE[id], photo };

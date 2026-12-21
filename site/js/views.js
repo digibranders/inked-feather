@@ -76,7 +76,7 @@
     return ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 > 150;
   };
   const MOODS = { Fiction: 'Reflective', Travel: 'Wandering', Poetry: 'Quiet', Children: 'Playful', Memoir: 'Warm', 'Non-fiction': 'Curious', History: 'Absorbing' };
-  const FEATURED_DEFAULT = 'salt-road';
+  const FEATURED_DEFAULT = 'that-opd-patient';
   /* What the publisher chose in the admin for the home page: the featured book, New this season, and extra shelves. */
   const homeSettings = () => (root.IFPublish ? root.IFPublish.read().home.main || {} : {});
   const featuredId = () => homeSettings().featured || FEATURED_DEFAULT;
@@ -87,7 +87,7 @@
     const s = root.IFCovers.style(b.id);
     return `<li class="shelf-item" data-book="${b.id}" style="--i:${i};--h:${90 + (hash(b.id) % 9)}%;--w:${34 + Math.round(b.pages / 9)}px;--spine:${s.spine};--on-spine:${isLight(s.spine) ? '#2b1d10' : '#e6c67f'};--book:${s.stage}">
       <button type="button" class="spine" data-action="shelf-pick" data-book="${b.id}" aria-pressed="false" aria-label="${esc(b.title)}, ${esc(b.author)}">
-        <span class="spine-title">${esc(b.title)}</span><span class="spine-author">${esc(b.author)}</span></button>
+        <span class="spine-title">${esc(b.title)}</span><span class="spine-author">${esc(b.author.length > 22 ? b.author.split(' ').pop() : b.author)}</span></button>
       <a class="shelf-cover" href="#/book/${b.id}" tabindex="-1" aria-hidden="true">${cover(b)}</a></li>`;
   }
 
@@ -278,7 +278,7 @@
     const chosen = homeSettings();
     const books = (ids) => (ids || []).map((id) => D.bookById(id)).filter((b) => b && D.BOOKS.includes(b));
     const picked = books(chosen.picks);
-    const fresh = picked.length ? picked : D.BOOKS.filter((b) => b.year === 2026).slice(0, 4);
+    const fresh = picked.length ? picked : D.BOOKS.filter((b) => b.year === 2026).sort((a, b) => Number(Boolean(b.latest)) - Number(Boolean(a.latest))).slice(0, 4);
     const earlier = D.BOOKS.filter((b) => b.year !== 2026).slice(0, 4);
     const html = `${hero()}
     ${shelf('New this season', fresh, true)}
@@ -461,7 +461,7 @@
     const chosen = b.prices[format] ? format : (b.prices.paperback ? 'paperback' : Object.keys(b.prices)[0]);
     const soldOut = chosen !== 'ebook' && D.totalStock(b, chosen) === 0;
     const related = D.BOOKS.filter((o) => o.id !== b.id && (o.genre === b.genre || o.author === b.author)).slice(0, 4);
-    const details = [['Author', b.author], ['Subject', b.genre], ['Pages', b.pages], ['Published', b.year], ['Language', 'English'], ['Publisher', 'Inked Feather']];
+    const details = [['Author', b.author], ['Subject', b.genre], ['Pages', b.pages], ['Published', b.year], ['Language', 'English'], ['Publisher', b.publisher || 'Inked Feather'], ...(b.isbn ? [['ISBN', b.isbn]] : [])];
     const style = root.IFCovers.style(b.id);
     const sample = root.IFSamples?.[b.id];
     const excerpt = sample?.paragraphs?.[0] || b.blurb;
