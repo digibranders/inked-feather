@@ -3,7 +3,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { STAFF_COOKIE } from '@/lib/server/http';
 import { localMail } from '@/lib/server/mail';
-import { secondStepFor, staffFromToken, type StaffMember } from '@/lib/server/staff-auth';
+import { passwordSignInOn, secondStepFor, staffFromToken, type StaffMember } from '@/lib/server/staff-auth';
 import SignInForm from './SignInForm';
 
 export const metadata: Metadata = { title: 'Sign in' };
@@ -19,5 +19,5 @@ export default async function SignInPage() {
     console.error('The sign-in page could not reach the database:', error);
   }
   if (person) redirect('/admin');
-  return <main className="signin"><SignInForm showLocalMail={localMail()} startAtSecond={startAtSecond} /></main>;
+  return <main className="signin"><SignInForm showLocalMail={localMail()} withPassword={passwordSignInOn()} startAtSecond={startAtSecond} /></main>;
 }

@@ -25,9 +25,16 @@ async function send(path: string, body?: Record<string, string>): Promise<Answer
   return answer;
 }
 
-export default function SignInForm({ showLocalMail, startAtSecond }: { showLocalMail: boolean; startAtSecond: boolean }) {
+interface SignInOptions {
+  showLocalMail: boolean;
+  withPassword: boolean;
+  startAtSecond: boolean;
+}
+
+export default function SignInForm({ showLocalMail, withPassword, startAtSecond }: SignInOptions) {
   const [email, setEmail] = useState('');
   const [step, setStep] = useState<'email' | 'code' | 'second'>(startAtSecond ? 'second' : 'email');
+  const [usePassword, setUsePassword] = useState(withPassword);
   const [setup, setSetup] = useState<Answer['setup']>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -68,10 +75,13 @@ export default function SignInForm({ showLocalMail, startAtSecond }: { showLocal
 
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    if (step === 'email') { void askForCode(); return; }
-    const code = String(new FormData(event.currentTarget).get('code') ?? '');
+    if (step === 'email' && !usePassword) { void askForCode(); return; }
+    const form = new FormData(event.currentTarget);
+    const typed = (name: string): string => String(form.get(name) ?? '');
     void attempt(async () => {
-      const { secondStep } = step === 'second' ? await send('/api/staff/second-step', { code }) : await send('/api/staff/session', { email, code });
+      const { secondStep } = step === 'email' ? await send('/api/staff/password', { email, password: typed('password') })
+        : step === 'second' ? await send('/api/staff/second-step', { code: typed('code') })
+          : await send('/api/staff/session', { email, code: typed('code') });
       if (secondStep) {
         setStep('second');
         setBusy(false);
@@ -85,7 +95,7 @@ export default function SignInForm({ showLocalMail, startAtSecond }: { showLocal
       {/* eslint-disable-next-line @next/next/no-img-element -- a small local logo gains nothing from the image service */}
       <img src="/assets/logo-feather.webp" alt="" width={40} height={40} />
       <h1>{step === 'second' ? 'Two-step sign-in' : 'Sign in to Inked Feather'}</h1>
-      {step === 'email' && <p>For staff and authors. We will email you a code.</p>}
+      {step === 'email' && <p>{usePassword ? 'For staff and authors.' : 'For staff and authors. We will email you a code.'}</p>}
       {step === 'code' && <p>If <strong>{email}</strong> is on the team, a 6-digit code is on its way. It works for 5 minutes.</p>}
       {step === 'second' && !setup && <p>Enter the code from your authenticator app.</p>}
       {step === 'second' && setup && (
@@ -105,8 +115,18 @@ export default function SignInForm({ showLocalMail, startAtSecond }: { showLocal
             <input key={step} ref={field} className="code" name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...describe} />
           </label>
         )}
+        {step === 'email' && usePassword && (
+          <label>Password
+            <input type="password" name="password" autoComplete="current-password" maxLength={200} {...describe} />
+          </label>
+        )}
         <p id="signin-error" className="error" role="alert" hidden={!error}>{error}</p>
-        <button type="submit" className="signin-main" disabled={busy}>{step === 'email' ? 'Send code' : 'Sign in'}</button>
+        <button type="submit" className="signin-main" disabled={busy}>{step === 'email' && !usePassword ? 'Send code' : 'Sign in'}</button>
+        {step === 'email' && withPassword && (
+          <div className="signin-links">
+            <button type="button" onClick={() => { setUsePassword(!usePassword); setError(''); }}>{usePassword ? 'Email me a code instead' : 'Use a password instead'}</button>
+          </div>
+        )}
         {step === 'code' && (
           <div className="signin-links">
             <button type="button" onClick={() => { setStep('email'); setError(''); }}>Use another email</button>

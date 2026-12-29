@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ApiError } from '@/lib/server/errors';
-import { STAFF_COOKIE, api, json, readBody } from '@/lib/server/http';
+import { STAFF_COOKIE, api, json, readBody, signInAnswer } from '@/lib/server/http';
 import { endStaffSession, staffFromToken, verifyStaffCode } from '@/lib/server/staff-auth';
 
 const Body = z.object({ email: z.string().trim().toLowerCase().max(254).pipe(z.email()), code: z.string().trim().regex(/^\d{6}$/) });
@@ -14,10 +14,7 @@ export const GET = api(async (request) => {
 export const POST = api(async (request) => {
   const body = Body.safeParse(await readBody(request));
   if (!body.success) throw new ApiError('bad_code', 'Enter the 6-digit code from the email.', 422);
-  const { token, expiresAt, secondStep } = await verifyStaffCode(body.data.email, body.data.code);
-  const response = json({ signedIn: !secondStep, secondStep });
-  response.cookies.set(STAFF_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: request.nextUrl.protocol === 'https:', path: '/', expires: expiresAt });
-  return response;
+  return signInAnswer(request, await verifyStaffCode(body.data.email, body.data.code));
 });
 
 export const DELETE = api(async (request) => {

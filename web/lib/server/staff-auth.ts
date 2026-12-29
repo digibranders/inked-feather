@@ -1,4 +1,4 @@
-/* Staff sign-in: a code by email, then a session that ends after 12 hours. Accounts are by invitation only. */
+/* Staff sign-in: a code by email, or the owner's password, then a session that ends after 12 hours. Accounts are by invitation only. */
 import { randomBytes } from 'node:crypto';
 import { and, count, desc, eq, gt, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { database } from '../../db/client.ts';
@@ -15,6 +15,10 @@ export const MAX_TRIES = 5;
 export const SESSION_HOURS = 12;
 const CODES_AN_HOUR_PER_EMAIL = 10;
 const CODES_AN_HOUR_PER_ADDRESS = 30;
+export const PASSWORD_TRIES = 5;
+const PASSWORD_TRIES_EVERYWHERE = 30;
+const PASSWORD_WAIT_MINUTES = 15;
+const SHORTEST_PASSWORD = 12;
 
 export interface StaffMember {
   id: string;
@@ -25,6 +29,8 @@ export interface StaffMember {
   permissions: string[];
   authorId: string | null;
 }
+
+type Transaction = Parameters<Parameters<ReturnType<typeof database>['transaction']>[0]>[0];
 
 const purpose = 'staff' as const;
 const tooMany = (): ApiError => new ApiError('too_many', 'Too many codes were asked for. Try again in an hour.', 429);
@@ -68,7 +74,22 @@ export async function requestStaffCode(email: string, ip: string): Promise<{ res
   return { resendIn: RESEND_SECONDS };
 }
 
-export async function verifyStaffCode(email: string, code: string): Promise<{ token: string; expiresAt: Date; secondStep: boolean }> {
+export interface StaffSignIn {
+  token: string;
+  expiresAt: Date;
+  /* Signed in only after the code from their authenticator app. */
+  secondStep: boolean;
+}
+
+async function openSession(tx: Transaction, person: { id: string; twoStep: boolean }): Promise<StaffSignIn> {
+  const token = newToken();
+  const expiresAt = new Date(Date.now() + SESSION_HOURS * 60 * MINUTE);
+  await tx.delete(staffSessions).where(lt(staffSessions.expiresAt, new Date()));
+  await tx.insert(staffSessions).values({ tokenHash: hashToken(token), staffId: person.id, expiresAt });
+  return { token, expiresAt, secondStep: person.twoStep };
+}
+
+export async function verifyStaffCode(email: string, code: string): Promise<StaffSignIn> {
   const db = database();
   const wrong = new ApiError('wrong_code', 'That code is not right, or it has expired. Check it or ask for a new one.', 400);
   const [latest] = await db.select({ id: signInCodes.id }).from(signInCodes)
@@ -85,11 +106,57 @@ export async function verifyStaffCode(email: string, code: string): Promise<{ to
     const used = await tx.update(signInCodes).set({ usedAt: new Date() }).where(and(eq(signInCodes.id, latest.id), isNull(signInCodes.usedAt))).returning({ id: signInCodes.id });
     const [person] = await tx.update(staff).set({ lastSignInAt: new Date() }).where(and(eq(staff.email, email), eq(staff.active, true))).returning({ id: staff.id, twoStep: staff.twoStep });
     if (!used.length || !person) throw wrong;
-    const token = newToken();
-    const expiresAt = new Date(Date.now() + SESSION_HOURS * 60 * MINUTE);
-    await tx.delete(staffSessions).where(lt(staffSessions.expiresAt, new Date()));
-    await tx.insert(staffSessions).values({ tokenHash: hashToken(token), staffId: person.id, expiresAt });
-    return { token, expiresAt, secondStep: person.twoStep };
+    return openSession(tx, person);
+  });
+}
+
+/* ---- the owner's password, kept in the server's settings (ADMIN_EMAIL and ADMIN_PASSWORD) ---- */
+function ownerLogin(): { email: string; password: string } | null {
+  const email = (process.env.ADMIN_EMAIL ?? '').trim().toLowerCase();
+  /* Pasting a value into a settings page often leaves a line break behind. */
+  const password = (process.env.ADMIN_PASSWORD ?? '').replace(/[\r\n]+$/, '');
+  return email && password ? { email, password } : null;
+}
+
+export const passwordSignInOn = (): boolean => ownerLogin() !== null;
+
+export async function verifyStaffPassword(email: string, password: string, ip: string): Promise<StaffSignIn> {
+  const owner = ownerLogin();
+  if (!owner) throw new ApiError('password_off', 'Signing in with a password is switched off.', 403);
+  if (owner.password.length < SHORTEST_PASSWORD) {
+    throw new ApiError('password_too_short', `The password set for this site is too short to be safe. Set ADMIN_PASSWORD to at least ${SHORTEST_PASSWORD} characters.`, 503);
+  }
+  const db = database();
+  const ipHash = hashPrivate('ip', ip);
+  /* No email address looks like this, so a try is never mistaken for an emailed code. */
+  const target = 'password sign-in';
+  const tries = and(eq(signInCodes.purpose, purpose), eq(signInCodes.target, target));
+
+  /* The try is counted before the password is compared, so guesses sent together are each counted. */
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${target}, 0))`);
+    const since = new Date(Date.now() - PASSWORD_WAIT_MINUTES * MINUTE);
+    const [recent] = await tx.select({ all: count(), here: sql<number>`count(*) filter (where ${signInCodes.ipHash} = ${ipHash})`.mapWith(Number) })
+      .from(signInCodes).where(and(tries, gt(signInCodes.createdAt, since)));
+    if ((recent?.here ?? 0) >= PASSWORD_TRIES || (recent?.all ?? 0) >= PASSWORD_TRIES_EVERYWHERE) {
+      throw new ApiError('too_many', `Too many wrong tries. Try again in ${PASSWORD_WAIT_MINUTES} minutes.`, 429);
+    }
+    await tx.delete(signInCodes).where(and(tries, lt(signInCodes.createdAt, since)));
+    await tx.insert(signInCodes).values({ purpose, target, ipHash, codeHash: '', expiresAt: new Date() });
+  });
+
+  const wrong = new ApiError('wrong_password', 'That email or password is not right.', 400);
+  const same = sameHash(hashPrivate('password', email, password), hashPrivate('password', owner.email, owner.password));
+  if (!same) throw wrong;
+
+  return db.transaction(async (tx) => {
+    /* The first sign-in on a new database adds the owner. Someone already on the team keeps their role, and stays out if switched off. */
+    await tx.insert(roles).values({ key: 'owner', label: 'Owner', builtIn: true }).onConflictDoNothing();
+    await tx.insert(staff).values({ name: 'Owner', email: owner.email, role: 'owner' }).onConflictDoNothing();
+    const [person] = await tx.update(staff).set({ lastSignInAt: new Date() }).where(and(eq(staff.email, owner.email), eq(staff.active, true))).returning({ id: staff.id, twoStep: staff.twoStep });
+    if (!person) throw wrong;
+    await tx.delete(signInCodes).where(and(tries, eq(signInCodes.ipHash, ipHash)));
+    return openSession(tx, person);
   });
 }
 

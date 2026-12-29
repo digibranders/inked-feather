@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server.js';
 import { ZodError } from 'zod';
 import { ApiError } from './errors.ts';
-import { staffFromToken, type StaffMember } from './staff-auth.ts';
+import { staffFromToken, type StaffMember, type StaffSignIn } from './staff-auth.ts';
 
 export const STAFF_COOKIE = 'if_staff';
 const PRIVATE = { 'Cache-Control': 'no-store' };
@@ -54,6 +54,12 @@ export async function signedInStaff(request: NextRequest): Promise<StaffMember> 
   const person = await staffFromToken(request.cookies.get(STAFF_COOKIE)?.value);
   if (!person) throw new ApiError('auth_required', 'Sign in to continue.', 401);
   return person;
+}
+
+export function signInAnswer(request: NextRequest, { token, expiresAt, secondStep }: StaffSignIn): NextResponse {
+  const response = json({ signedIn: !secondStep, secondStep });
+  response.cookies.set(STAFF_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: request.nextUrl.protocol === 'https:', path: '/', expires: expiresAt });
+  return response;
 }
 
 /* The body as bytes, stopping as soon as it passes the limit, so nobody can fill the server's memory. */

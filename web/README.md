@@ -31,6 +31,8 @@ npm run db:seed                # sample books, stock and staff. Refused for any 
 
 Open `/admin`, enter `owner@inkedfeather.example`, and read the code at `/dev/mail`. That inbox exists only on this computer.
 
+The owner can also sign in with a password when `ADMIN_EMAIL` and `ADMIN_PASSWORD` (12 characters or more) are set. The first such sign-in adds the owner to the database, five wrong tries mean a 15-minute wait, and removing either setting switches it off. It still needs `DATABASE_URL` and `AUTH_SECRET`.
+
 Customer codes and order emails arrive in the same inbox. To play the warehouse on a test order:
 
 ```bash
@@ -46,6 +48,8 @@ It also takes `rto`, `return approved`, `return rejected <reason>`, `return rece
 | `npm test` | Tests. Needs `createdb inked_feather_web_test` once. That database is emptied on every run |
 | `npm run db:generate` | Writes a migration after `db/schema.ts` changes |
 | `npm run staff:add -- name@example.com "Full Name" owner` | Adds a real staff member |
+
+On Vercel, each production deployment runs `db/deploy.ts` first: it updates the tables and, only if the database is completely empty, loads the demo books. Preview deployments never touch the database. After adding or changing a setting in Vercel, redeploy.
 
 Without `DATABASE_URL` the shop still works and the admin stays shut. Emails cannot be sent from a live server until an email service is added.
 
