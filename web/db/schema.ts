@@ -180,7 +180,8 @@ export const files = pgTable('files', {
   id: id(),
   /* Empty until the book or author it was uploaded for is saved. Files left over are cleared after a day. */
   bookId: text('book_id').references(() => books.id, { onDelete: 'cascade' }),
-  kind: text('kind', { enum: ['cover', 'backdrop', 'photo', 'ebook'] }).notNull(),
+  /* An "upload" is a big file on its way in, not checked yet. Its name says what it is meant to be. */
+  kind: text('kind', { enum: ['cover', 'backdrop', 'photo', 'ebook', 'upload'] }).notNull(),
   name: text('name').notNull().default(''),
   storageKey: text('storage_key').notNull(),
   mime: text('mime').notNull(),

@@ -27,7 +27,8 @@ export function sniff(kind: FileKind, bytes: Uint8Array): keyof typeof TYPES | n
   return text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP' ? 'webp' : null;
 }
 
-export async function keepUpload(kind: FileKind, name: string, bytes: Uint8Array): Promise<{ id: string; url: string; size: number; mime: string; name: string }> {
+export interface KeptFile { id: string; url: string; size: number; mime: string; name: string }
+export async function keepUpload(kind: FileKind, name: string, bytes: Uint8Array): Promise<KeptFile> {
   if (bytes.byteLength > FILE_KINDS[kind]) throw new ApiError('too_large', `That file is over ${FILE_KINDS[kind] / MB} MB.`, 413);
   const type = sniff(kind, bytes);
   if (!type) throw new ApiError('wrong_type', kind === 'ebook' ? 'That file is not an EPUB or a PDF.' : 'That file is not a PNG, JPG or WebP picture.', 415);
@@ -42,9 +43,9 @@ export async function keepUpload(kind: FileKind, name: string, bytes: Uint8Array
 }
 
 /* A file uploaded for a form that was never saved belongs to nothing. It goes after a day. */
-async function clearLeftovers(): Promise<void> {
+export async function clearLeftovers(): Promise<void> {
   const old = await database().delete(files).where(and(isNull(files.bookId), eq(files.linked, false), lt(files.createdAt, new Date(Date.now() - 86_400_000)))).returning({ key: files.storageKey });
-  await Promise.all(old.map((f) => deleteFile(f.key)));
+  await removeStored(old.map((f) => f.key));
 }
 
 const FILE_URL = /^\/files\/([0-9a-f-]{36})$/;
