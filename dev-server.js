@@ -9,6 +9,7 @@ const config = require('./server/config.js').load();
 const { createApi } = require('./server/api.js');
 const { createAuth } = require('./server/auth.js');
 const { createStore } = require('./server/store.js');
+const { createFiles } = require('./server/files.js');
 
 const ROOT = path.join(__dirname, 'site');
 const PORT = Number(process.argv[2]) || 4173;
@@ -27,7 +28,8 @@ function sampleTraffic() {
 }
 
 const store = createStore({ database: config.database });
-const api = createApi({ store, auth: createAuth(config), sample: sampleTraffic() });
+const files = createFiles({ dir: path.join(__dirname, 'server', 'uploads') });
+const api = createApi({ store, files, auth: createAuth(config), sample: sampleTraffic() });
 /* The store still works without the database; only the analytics figures are missing. */
 store.setUp().catch((error) => console.error(`Analytics is off. ${error.message}`));
 

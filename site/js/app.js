@@ -17,7 +17,7 @@
   let buybarFrame = 0;
 
   function syncBuybar() {
-    if (!purchaseActions || root.innerWidth >= 1040 || purchaseActions.querySelector('.buy-main')?.disabled) {
+    if (!purchaseActions || root.innerWidth >= 1040 || purchaseActions.querySelector('.buy-main')?.dataset.action === 'stock-alert') {
       buybar.classList.remove('show');
       buybar.inert = true;
       return;
@@ -31,16 +31,198 @@
 
   const apiMessage = (error) => (error && error.message) || 'Something went wrong. Please try again.';
 
+  const orderLines = () => U.chosen().map(({ bookId, format, qty }) => ({ bookId, format, qty }));
+
+  /* ---- the server's price for the ticked books ---- */
+  let quoteTicket = 0;
+  /* The answer also brings today's prices, so the lines and the total on screen always agree. */
+  function takeQuote(quote, key) {
+    state.quote = { ...quote, key };
+    (quote.lines || []).forEach((l) => {
+      const book = D.bookById(l.bookId);
+      if (book && book.prices[l.format] && Number.isFinite(l.unit)) book.prices[l.format] = l.unit;
+    });
+  }
+
+  /* A book that left the shop while it was in the cart is taken out, and the customer is told. */
+  function dropGone(error) {
+    if (!error || error.code !== 'book_gone') return false;
+    const { bookId, format } = error.fields;
+    const before = state.cart.length;
+    state.cart = state.cart.filter((l) => !(l.bookId === bookId && l.format === format));
+    if (state.cart.length === before) return false;
+    updateCount();
+    U.toast(`${D.bookById(bookId)?.title || 'A book in your cart'} is no longer sold in that format, so we took it out of your cart.`);
+    return true;
+  }
+
+  /* Asks for the price again when the cart, the code or the pincode has changed. Says whether there is something new to show. */
+  async function refreshQuote({ force = false } = {}) {
+    if (!api.remote) return false;
+    const ticket = ++quoteTicket;
+    const key = V.quoteKey();
+    const lines = orderLines();
+    if (!lines.length || (!force && state.quote && state.quote.key === key)) return false;
+    try {
+      const quote = await api.price({ lines, coupon: state.coupon, pincode: state.pincode });
+      if (ticket !== quoteTicket || key !== V.quoteKey()) return false;
+      takeQuote(quote, key);
+      return true;
+    } catch (error) {
+      if (ticket !== quoteTicket || !dropGone(error)) return false;
+      await refreshQuote();
+      return true;
+    }
+  }
+
+  /* ---- saved books: on the account when signed in, otherwise in this browser ---- */
+  let favouriteSaving = Promise.resolve();
+  function takeFavourites(ids) {
+    state.favourites = ids.filter((id) => D.bookById(id));
+    try { localStorage.setItem('if-favourites', JSON.stringify(state.favourites)); } catch { /* storage is full or blocked */ }
+    updateFavCount();
+  }
+
+  /* ---- "Deliver to" on a book's page ---- */
+  async function checkDelivery(bookId, format) {
+    if (format === 'ebook' || !D.isPincode(state.pincode)) return;
+    const key = V.deliverKey(bookId, format);
+    if (state.deliver && state.deliver.key === key) return;
+    try {
+      state.deliver = { ...(await api.delivery({ bookId, format, pincode: state.pincode, qty: 1 })), key };
+    } catch (error) { state.deliver = { key, error: apiMessage(error) }; }
+  }
+  function paintDelivery(bookId, format) {
+    const box = main.querySelector('.deliver');
+    const book = D.bookById(bookId);
+    if (box && book && currentBookId() === bookId) box.innerHTML = V.deliverBox(book, format);
+  }
+  const formatShown = (bookId) => main.querySelector('input[name=format]:checked')?.value || chosenFormat[bookId];
+
+  /* Someone who has already ordered is not offered the first-order discount again. */
+  async function checkFirstOffer(page) {
+    if (!state.session.phone && !state.session.email) state.offerUsed = false;
+    else if (!state.offerUsed && ['', 'cart', 'checkout', 'account'].includes(page)) state.offerUsed = D.offerUsedUp(D.OFFER, await api.orders.list().catch(() => []));
+    if (state.offerUsed && state.coupon === D.OFFER.code) state.coupon = '';
+    const promo = document.querySelector('[data-offer-promo]');
+    if (promo) promo.hidden = state.offerUsed;
+  }
+
+  /* ---- Updates: loaded in the background, so no page waits for them, and at most once a minute ---- */
+  const SEEN_KEY = 'if-updates-seen';
+  const UPDATES_EVERY = 60_000;
+  let updatesAt = 0;
+  let updatesFor = '';
+  const signedInWho = () => state.session.phone || state.session.email || '';
+  /* Kept for each account, because two people may share a browser. Someone new here starts with the last week. */
+  const readSeen = () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY)) || {}; } catch { return {}; } };
+  function paintUpdates() {
+    const n = V.newUpdates().length;
+    document.querySelectorAll('[data-updates-count]').forEach((el) => { el.textContent = n > 9 ? '9+' : n; el.hidden = n === 0; });
+    document.querySelector('[data-account-toggle]').setAttribute('aria-label', n ? `Account, ${n} new ${n === 1 ? 'update' : 'updates'}` : 'Account');
+  }
+  async function loadUpdates({ now = false } = {}) {
+    const who = signedInWho();
+    if (who !== updatesFor) { updatesFor = who; updatesAt = 0; state.updates = []; }
+    if (who && (now || Date.now() - updatesAt > UPDATES_EVERY)) {
+      updatesAt = Date.now();
+      try {
+        const [orders, returns] = await Promise.all([api.orders.list(), api.returns.overview()]);
+        if (who !== signedInWho()) return;
+        state.updates = V.updatesFrom(orders, returns.requests);
+        state.updatesSeen = readSeen()[who] || new Date(Date.now() - 7 * 86_400_000).toISOString();
+      } catch { updatesAt = 0; /* the next page tries again */ }
+    }
+    paintUpdates();
+  }
+  function markUpdatesSeen() {
+    const [latest] = state.updates || [];
+    const who = signedInWho();
+    if (!latest || !who || new Date(latest.at) <= new Date(state.updatesSeen || 0)) return;
+    state.updatesSeen = latest.at;
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify({ ...readSeen(), [who]: latest.at })); } catch { /* full or blocked: they show as new again next time */ }
+    paintUpdates();
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadUpdates(); });
+
+  /* ---- messages on this phone or computer, shown even when the shop is closed ---- */
+  let pushKey = '';
+  const sameKey = (kept) => Boolean(kept) && btoa(String.fromCharCode(...new Uint8Array(kept))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') === pushKey;
+  async function subscriptionHere() {
+    const worker = await navigator.serviceWorker.getRegistration('/');
+    return worker ? worker.pushManager.getSubscription() : null;
+  }
+  /* What this browser can do. The server knows whether the address it holds still belongs to this visitor. */
+  async function readPush(server) {
+    pushKey = (server && server.key) || '';
+    if (!pushKey || !root.isSecureContext || !('serviceWorker' in navigator)) { state.push = 'none'; return; }
+    if (!('PushManager' in root) || !('Notification' in root)) {
+      /* An iPhone or iPad only allows them once the shop is on the home screen. */
+      const apple = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      state.push = apple && !navigator.standalone ? 'iphone' : 'none';
+      return;
+    }
+    if (Notification.permission === 'denied') { state.push = 'blocked'; return; }
+    try {
+      const kept = server.on && Notification.permission === 'granted' ? await subscriptionHere() : null;
+      state.push = kept && sameKey(kept.options.applicationServerKey) ? 'on' : 'off';
+    } catch { state.push = 'off'; }
+  }
+  const paintPush = () => document.querySelectorAll('.push-row').forEach((el) => { el.outerHTML = V.pushRow(); });
+  async function pushOn(el) {
+    el.disabled = true;
+    try {
+      /* Asked first, while the browser still counts it as the visitor's own tap. */
+      const allowed = await Notification.requestPermission();
+      if (allowed !== 'granted') { state.push = allowed === 'denied' ? 'blocked' : 'off'; return; }
+      await navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' });
+      const { pushManager } = await navigator.serviceWorker.ready;
+      const old = await pushManager.getSubscription();
+      const fits = old && sameKey(old.options.applicationServerKey);
+      if (old && !fits) await old.unsubscribe();
+      const device = fits ? old : await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKey });
+      const { endpoint, keys } = device.toJSON();
+      await api.push.on({ endpoint, keys });
+      state.push = 'on';
+      U.toast('Order updates are on');
+    } catch (error) {
+      U.toast(error instanceof api.ApiError ? apiMessage(error) : 'This browser could not turn them on. We will still email you.');
+    } finally { paintPush(); }
+  }
+  const stopPushHere = async () => { try { await (await subscriptionHere())?.unsubscribe(); } catch { /* the server has already let go of it */ } };
+  async function pushOff(el) {
+    el.disabled = true;
+    try {
+      await api.push.off();
+      await stopPushHere();
+      state.push = 'off';
+      U.toast('Order updates are off');
+    } catch (error) { U.toast(apiMessage(error)); } finally { paintPush(); }
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (event) => { if (event.data === 'news') loadUpdates({ now: true }); });
+
   /* Pages that need data from the API load it first, so each view stays a plain function of state. */
   let routeTicket = 0;
   async function loadRoute() {
     const [page = '', id = ''] = location.hash.replace(/^#\/?/, '').split('/');
     try {
+      await favouriteSaving;
       const me = await api.auth.me();
       state.session.phone = me.phone || '';
       state.session.email = me.email || '';
+      if (api.remote) {
+        state.sms = Boolean(me.sms);
+        state.gateway = me.gateway || null;
+        if (Array.isArray(me.favourites)) takeFavourites(me.favourites);
+        await readPush(me.push);
+      }
+      await checkFirstOffer(page);
+      if (page === 'updates') await loadUpdates({ now: true }); else loadUpdates();
+      if (page === 'cart') await refreshQuote({ force: true });
       if (page === 'book' && D.bookById(id)) {
-        const [feedback, gate] = await Promise.all([api.reviews.list(id), api.reviews.eligibility(id)]);
+        const { prices } = D.bookById(id);
+        const format = prices[chosenFormat[id]] ? chosenFormat[id] : prices.paperback ? 'paperback' : Object.keys(prices)[0];
+        const [feedback, gate] = await Promise.all([api.reviews.list(id), api.reviews.eligibility(id), checkDelivery(id, format)]);
         state.feedback[id] = feedback;
         state.eligibility[id] = gate;
       }
@@ -57,6 +239,7 @@
         state.profile = (state.session.phone || state.session.email) ? await api.profile.get() : null;
         const saved = page === 'checkout' && state.profile && state.profile.addresses.find((a) => a.isDefault);
         if (saved) state.pincode = saved.pincode;
+        if (page === 'checkout') await refreshQuote({ force: true });
       }
       if (page === 'order' || page === 'cancel') {
         state.orderView = null;
@@ -73,7 +256,9 @@
   async function navigate({ keepPlace = false } = {}) {
     const ticket = ++routeTicket;
     await loadRoute();
-    if (ticket === routeTicket) render({ keepPlace });
+    if (ticket !== routeTicket) return;
+    render({ keepPlace });
+    if (document.body.dataset.page === 'updates') markUpdatesSeen();
   }
 
   function resolve() {
@@ -84,7 +269,7 @@
       '': V.home, books: V.books, book: () => (isReviewPage
         ? V.reviews(id, state.reviews.rating, state.reviews.sort)
         : section ? V.notFound() : V.book(id, chosenFormat[id])),
-      checkout: V.checkout, cart: V.cartPage, orders: V.orders, library: V.library, account: V.account, profile: V.profile, order: () => V.track(id), cancel: () => V.cancelPage(api.CANCEL_REASONS), info: () => V.info(id), author: () => V.author(id), authors: V.authors,
+      checkout: V.checkout, cart: V.cartPage, orders: () => (id === 'find' ? V.findOrder() : id ? V.notFound() : V.orders()), library: V.library, updates: V.updates, account: V.account, profile: V.profile, order: () => V.track(id), cancel: () => V.cancelPage(api.CANCEL_REASONS), info: () => V.info(id), author: () => V.author(id), authors: V.authors,
     };
     return (routes[page] || V.notFound)();
   }
@@ -185,7 +370,6 @@
     const bar = page.querySelector('.pg-bar');
     if (bar) bar.after(slot); else page.prepend(slot);
     const physical = order.lines.filter((l) => l.format !== 'ebook');
-    const days = physical.reduce((most, l) => Math.max(most, l.days || 0), 0);
     const run = root.IFConfirm.play({
       newlyPurchasedBooks: bought.map(asBook),
       previousBooks: earlier.map(asBook),
@@ -194,15 +378,23 @@
         title: 'Order Confirmed',
         copy: physical.length
           ? 'Your order has been placed successfully. We will notify you when your items are shipped.'
-          : 'Your order has been placed successfully. Your download link is on its way to your email.',
-        eta: physical.length && days ? `Arriving by ${U.dayText(days)}` : '',
+          : `Your order has been placed successfully. ${api.remote ? (hasAccount() ? 'Your e-book is in My library, ready to download.' : 'Sign in with the email on this order to download your e-book from My library.') : 'Your download link is on its way to your email.'}`,
+        eta: physical.length ? `Arriving by ${V.arrivesBy(order).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}` : '',
         orderId: order.id,
         shopHref: '#/books',
         items: bought.map((b) => ({ title: b.title, meta: b.author, coverHtml: U.cover(b) })),
       },
     });
     confirmRun = run;
-    if (run.timeline) page.classList.add('cf-fresh');
+    if (run.timeline) {
+      page.classList.add('cf-fresh');
+      /* The rest of the order waits for the next visit, but a guest is asked to save their details now. */
+      const save = page.querySelector('.save-details');
+      const items = slot.querySelector('.cf-d-items');
+      const push = page.querySelector('.push-row');
+      if (save && items) items.before(save);
+      if (push && items) items.before(push);
+    }
   }
 
   function updateCount() {
@@ -292,6 +484,9 @@
     else state.favourites.unshift(bookId);
     try { localStorage.setItem('if-favourites', JSON.stringify(state.favourites)); } catch { /* ignore */ }
     const saved = state.favourites.includes(bookId);
+    if (api.favourites && hasAccount()) {
+      favouriteSaving = favouriteSaving.then(() => api.favourites.set(bookId, saved)).catch((error) => U.toast(apiMessage(error)));
+    }
     /* The count changes as the heart lands, so it reads as the heart arriving. */
     if (saved && source) flyToFavourites(source, landFavourite);
     else updateFavCount();
@@ -317,13 +512,50 @@
     else location.hash = '#/books';
   }
 
+  /* Shows the cart again wherever it is on screen. At checkout only the amounts change, so nothing typed is lost. */
+  function repaintCart() {
+    const sheet = $('#sheet');
+    if (sheet.open && sheet.classList.contains('is-full')) U.openSheet('Your cart', V.cartLines(), { full: true });
+    if (location.hash === '#/cart') render({ keepPlace: true });
+    if (location.hash !== '#/checkout') return;
+    const form = $('[data-form="checkout"]');
+    const printed = U.chosen().some((l) => l.format !== 'ebook');
+    if (!form || !U.chosen().length || Boolean(form.elements.address) !== printed) { render({ keepPlace: true }); return; }
+    $('#summary').innerHTML = V.summaryHtml();
+    refreshCheckoutPhone(form);
+  }
+
   function cartChanged() {
     updateCount();
-    if ($('#sheet').open) U.openSheet('Your cart', V.cartLines(), { full: true });
-    if (location.hash === '#/checkout' || location.hash === '#/cart') render({ keepPlace: true });
+    repaintCart();
+    refreshQuote().then((changed) => { if (changed) repaintCart(); });
+  }
+
+  /* Tries a discount code on the ticked books. The server says whether it counts; a refused code leaves the old one alone. */
+  async function tryCoupon(code) {
+    try {
+      const quote = await api.price({ lines: orderLines(), coupon: code, pincode: state.pincode });
+      if (quote.coupon.status !== 'applied') {
+        U.toast(quote.coupon.message || 'That discount code is not valid.');
+        return false;
+      }
+      state.coupon = quote.coupon.code;
+      if (api.remote) takeQuote(quote, V.quoteKey());
+      return true;
+    } catch (error) {
+      if (dropGone(error)) cartChanged(); else U.toast(apiMessage(error));
+      return false;
+    }
   }
 
   function add(bookId, format, openCart = true) {
+    /* A format sold on another website is never put in the cart; its page has the link. */
+    const elsewhere = D.outsideSale(D.bookById(bookId), format);
+    if (elsewhere) {
+      U.toast(`This edition is sold on ${elsewhere.label}.`);
+      location.hash = `#/book/${bookId}`;
+      return;
+    }
     const line = state.cart.find((l) => l.bookId === bookId && l.format === format);
     if (!line) state.cart.push({ bookId, format, qty: 1 });
     else if (format === 'ebook') U.toast('That e-book is already in your cart.');
@@ -360,7 +592,7 @@
     const onHome = ['', '#/', '#'].includes(location.hash);
     if (!onHome || sessionStorage.getItem('offer-seen')) return;
     offerTimer = setTimeout(() => {
-      if ($('#sheet').open) return;
+      if ($('#sheet').open || state.offerUsed) return;
       offerBox.innerHTML = V.offer();
       offerBox.showModal();
       /* Focus rests on the pop-up, not on Close, so opening it draws no focus ring on the button. */
@@ -381,8 +613,26 @@
     closeDropdowns(box);
     box.querySelector('.dropdown-menu').hidden = false;
     box.querySelector('.dropdown-button').setAttribute('aria-expanded', 'true');
-    box.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+    const chosen = box.querySelector('[aria-selected="true"]');
+    chosen?.focus({ preventScroll: true });
+    if (!box.matches('.dd-field')) return;
+    /* A long list opens at the choice, and the page moves only if the list would be cut off. */
+    const menu = box.querySelector('.dropdown-menu');
+    if (chosen) menu.scrollTop = chosen.offsetTop - (menu.clientHeight - chosen.offsetHeight) / 2;
+    menu.scrollIntoView({ block: 'nearest' });
   }
+
+  /* Shows what the real select behind a menu holds, whoever changed it: a click, the pincode or the browser. */
+  function paintSelect(select) {
+    const box = select.closest('.dd-select');
+    box.querySelector('.dropdown-button span').textContent = select.selectedOptions[0]?.textContent || '';
+    box.querySelectorAll('.dropdown-option').forEach((o) => o.setAttribute('aria-selected', String(o.dataset.value === select.value)));
+  }
+  document.addEventListener('change', (event) => { if (event.target.matches?.('.dd-select select')) paintSelect(event.target); });
+  /* The select itself is out of sight, so its focus goes to the button people can see. */
+  document.addEventListener('focusin', (event) => {
+    if (event.target.matches?.('.dd-select select')) event.target.closest('.dd-select').querySelector('.dropdown-button').focus();
+  });
 
   /* Arrow keys move through an open menu; Escape returns to its button. */
   function dropdownKeys(event) {
@@ -403,6 +653,13 @@
       button.focus();
     } else if (event.key === 'Tab') {
       closeDropdowns();
+    } else if (/^\p{L}$/u.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      /* A letter goes to the next choice that starts with it. */
+      const starts = (o) => o.textContent.trim().toLowerCase().startsWith(event.key.toLowerCase());
+      const next = options.slice(at + 1).find(starts) || options.find(starts);
+      if (!next) return;
+      if (menu.hidden) openDropdown(box);
+      next.focus();
     }
   }
   document.addEventListener('keydown', dropdownKeys);
@@ -459,32 +716,26 @@
       const code = ($('#bag-coupon')?.value || '').trim();
       state.promoOpen = true;
       if (!code) { U.toast('Enter a promo code.'); return; }
-      const quote = await api.price({ lines: U.chosen(), coupon: code });
-      state.coupon = quote.coupon.status === 'applied' ? quote.coupon.code : state.coupon;
-      U.toast(quote.coupon.status === 'applied' ? `${quote.coupon.code} applied.` : (quote.coupon.message || 'That discount code is not valid.'));
+      if (await tryCoupon(code)) U.toast(`${state.coupon} applied.`);
       cartChanged();
     },
     'bag-coupon-remove': () => { state.coupon = ''; state.promoOpen = false; cartChanged(); },
     'apply-coupon': async () => {
       const code = ($('#coupon-code')?.value || '').trim();
       if (!U.chosen().length) return;
-      if (!code) {
-        state.coupon = '';
-      } else {
-        const quote = await api.price({ lines: U.chosen(), coupon: code });
-        state.coupon = quote.coupon.code;
-        U.toast(quote.coupon.status === 'applied' ? `${quote.coupon.code} applied.` : (quote.coupon.message || 'That discount code is not valid.'));
-      }
-      U.persist();
-      $('#summary').innerHTML = V.summaryHtml();
+      if (!code) state.coupon = '';
+      else if (await tryCoupon(code)) U.toast(`${state.coupon} applied.`);
+      else return;
+      cartChanged();
     },
     add: (el) => add(el.dataset.book, el.dataset.format),
     'buy-now': (el) => {
       add(el.dataset.book, el.dataset.format, false);
       if (!gateCheckout()) location.hash = '#/checkout';
     },
-    'continue-guest': () => {
+    'continue-guest': (el) => {
       guestOk = true;
+      rememberContact(el.closest('form'));
       signin.then = '';
       U.closeSheet();
       location.hash = '#/checkout';
@@ -576,6 +827,12 @@
       $('#results').innerHTML = V.resultsHtml();
       $('#count').textContent = V.countText();
     },
+    'more-books': () => {
+      const seen = $('#results').querySelectorAll('.card').length;
+      state.booksShown += V.BOOKS_PAGE;
+      $('#results').innerHTML = V.resultsHtml();
+      $('#results').querySelectorAll('.card')[seen]?.querySelector('a')?.focus({ preventScroll: true });
+    },
     'open-filters': () => U.openSheet('Filters', V.filterSheet()),
     fchip: (el) => {
       const { group, value } = el.dataset;
@@ -615,12 +872,28 @@
     },
     'resend-code': (el) => resendCode(el),
     'sign-out': () => U.openSheet('Sign out?', V.signOutConfirm(), { popup: true }),
+    'push-on': pushOn,
+    'push-off': pushOff,
     'confirm-sign-out': async () => {
       U.closeSheet();
-      await api.auth.signOut();
+      try {
+        await favouriteSaving;
+        await api.auth.signOut();
+      } catch (error) { U.toast(apiMessage(error)); return; }
+      /* Signing out ended them on the server. The browser lets go of its side too. */
+      if (state.push === 'on') { state.push = 'off'; stopPushHere(); }
       state.session.phone = '';
       state.session.email = '';
+      state.typedContact = { phone: '', email: '' };
+      saveTypedContact();
       state.myOrders = null;
+      state.profile = null;
+      state.orderView = null;
+      state.returns = null;
+      pendingPayment = null;
+      attempt = null;
+      /* Saved books belong to the account, so they do not stay behind for the next person on this device. */
+      if (api.favourites) takeFavourites([]);
       U.toast('You are signed out.');
       await navigate({ keepPlace: true });
     },
@@ -677,14 +950,13 @@
       const address = state.profile?.addresses.find((a) => a.id === el.dataset.id);
       const form = el.closest('form');
       if (!address || !form) return;
-      Object.entries({ address: address.line1, address2: address.line2, city: address.city, pincode: address.pincode }).forEach(([name, value]) => {
-        form.elements[name].value = value;
+      Object.entries({ address: address.line1, address2: address.line2, landmark: address.landmark, city: address.city, state: address.state, pincode: address.pincode }).forEach(([name, value]) => {
+        form.elements[name].value = value || '';
         showError(form.elements[name], '');
       });
       form.querySelectorAll('.address-choice').forEach((choice) => choice.setAttribute('aria-pressed', String(choice === el)));
       state.pincode = address.pincode;
-      $('#summary').innerHTML = V.summaryHtml();
-      refreshCheckoutPhone(form);
+      cartChanged();
     },
     'track-order': (el) => U.openSheet('Track order', V.trackSheet(el.dataset.order)),
     'orders-filters': () => U.openSheet('Filters', V.orderFilterSheet()),
@@ -699,21 +971,23 @@
       if ($('#sheet').open) $('#sheet .sheet-body').innerHTML = V.orderFilterSheet();
     },
     'orders-filter-done': () => U.closeSheet(),
-    'toggle-offer': () => {
-      state.coupon = state.coupon === D.OFFER.code ? '' : D.OFFER.code;
-      showCart();
-    },
-    'ck-offer': async (el) => {
-      const form = el.closest('form');
-      if (D.discountFor(U.chosen(), state.coupon)) state.coupon = '';
-      else {
-        const quote = await api.price({ lines: U.chosen(), coupon: D.OFFER.code });
-        if (quote.coupon.status !== 'applied') { U.toast(quote.coupon.message || 'That discount code is not valid.'); return; }
-        state.coupon = quote.coupon.code;
-      }
+    'toggle-offer': async () => {
+      if (state.coupon === D.OFFER.code) state.coupon = '';
+      else if (!(await tryCoupon(D.OFFER.code))) return;
       U.persist();
-      $('#summary').innerHTML = V.summaryHtml();
-      refreshCheckoutPhone(form);
+      cartChanged();
+    },
+    'ck-offer': async () => {
+      if (V.amounts().off) state.coupon = '';
+      else if (!(await tryCoupon(D.OFFER.code))) return;
+      cartChanged();
+    },
+    'deliver-change': () => {
+      const bookId = currentBookId();
+      const format = formatShown(bookId);
+      state.deliverEdit = V.deliverKey(bookId, format);
+      paintDelivery(bookId, format);
+      $('#dl-pin')?.select();
     },
     'ck-edit': (el) => {
       const form = el.closest('form');
@@ -747,19 +1021,53 @@
       try {
         const file = await api.library.download(el.dataset.book);
         const link = document.createElement('a');
-        link.href = file.dataUrl || URL.createObjectURL(new Blob([file.content], { type: file.mime }));
-        link.download = file.filename;
+        link.href = file.dataUrl || file.url || URL.createObjectURL(new Blob([file.content], { type: file.mime }));
+        /* The server names its own files. If a link has ended, it opens the library again instead of saving an error. */
+        if (file.filename) link.download = file.filename;
         document.body.append(link);
         link.click();
         link.remove();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
       } catch (error) { U.toast(apiMessage(error)); }
     },
-    'order-pay': (el) => {
-      const order = [state.orderView, ...(state.myOrders || [])].find((x) => x && x.id === el.dataset.order);
-      if (order) openPayment({ orderId: order.id, payment: { amount: order.total, method: order.payment.method } });
+    'stock-alert': (el) => {
+      const book = D.bookById(el.dataset.book);
+      if (book) U.openSheet('Tell me when it is back', V.stockAlertForm(book, el.dataset.format));
     },
+    'order-pay': async (el) => {
+      const order = [state.orderView, ...(state.myOrders || [])].find((x) => x && x.id === el.dataset.order);
+      if (!order) return;
+      const { lines } = order;
+      if (!api.payments.start) { openPayment({ orderId: order.id, payment: { amount: order.total, method: order.payment.method }, lines }); return; }
+      el.disabled = true;
+      try {
+        openPayment({ orderId: order.id, payment: await api.payments.start(order.id), lines });
+      } catch (error) {
+        U.toast(apiMessage(error));
+        /* It may have been paid, or let go, since this page was opened. */
+        await navigate({ keepPlace: true });
+      } finally { el.disabled = false; }
+    },
+    'order-again': (el) => {
+      const order = [state.orderView, ...(state.myOrders || [])].find((x) => x && x.id === el.dataset.order);
+      if (!order) return;
+      const sold = order.lines.filter(({ bookId, format }) => {
+        const book = D.bookById(bookId);
+        return book && book.status !== 'draft' && book.prices[format] && (format === 'ebook' || D.totalStock(book, format) > 0);
+      });
+      if (!sold.length) { U.toast(order.lines.length === 1 ? 'This book is not available right now.' : 'These books are not available right now.'); return; }
+      sold.forEach(({ bookId, format, qty }) => {
+        const line = state.cart.find((l) => l.bookId === bookId && l.format === format);
+        if (!line) state.cart.push({ bookId, format, qty: format === 'ebook' ? 1 : Math.min(10, qty) });
+        else delete line.selected;
+      });
+      updateCount();
+      if (sold.length < order.lines.length) U.toast('Some of these books are not available right now. The rest are in your cart.');
+      showCart();
+    },
+    'find-again': () => { state.findSent = false; render(); },
     'pay-fail': async (el) => {
+      el.disabled = true;
       try {
         await api.payments.gatewayCharge({ orderId: el.dataset.order, outcome: 'fail' });
       } catch (error) {
@@ -775,7 +1083,9 @@
     /* The form dropdown: shows the choice on its button, keeps it in the hidden input, and closes the list. */
     'pick-field': (el) => {
       const box = el.closest('.dropdown');
-      box.querySelector('input[type=hidden]').value = el.dataset.value;
+      const holder = box.querySelector('select, input[type=hidden]');
+      holder.value = el.dataset.value;
+      if (holder.matches('select')) showError(holder, '');
       box.querySelector('.dropdown-button span').textContent = el.dataset.value;
       box.querySelectorAll('.dropdown-option').forEach((o) => o.setAttribute('aria-selected', String(o === el)));
       closeDropdowns();
@@ -865,18 +1175,18 @@
     chosenFormat[bookId] = format;
     const b = D.bookById(bookId);
     if (!b) return;
-    const soldOut = format !== 'ebook' && D.totalStock(b, format) === 0;
+    const elsewhere = D.outsideSale(b, format);
     const note = main.querySelector('.format-note');
-    if (note) note.textContent = D.FORMATS[format].note;
+    if (note) note.textContent = V.formatNote(b, format);
     const ebookInfo = main.querySelector('.ebook-info');
-    if (ebookInfo) ebookInfo.hidden = format !== 'ebook';
+    if (ebookInfo) ebookInfo.hidden = format !== 'ebook' || Boolean(elsewhere);
     const buyMain = main.querySelector('.buy-main');
-    if (buyMain) {
-      buyMain.dataset.format = format;
-      buyMain.disabled = soldOut;
-      buyMain.textContent = soldOut ? 'Out of stock' : `Add to cart ${U.money(b.prices[format])}`;
-    }
-    buybar.querySelectorAll('[data-format]').forEach((btn) => { btn.dataset.format = format; });
+    if (buyMain) buyMain.outerHTML = V.buyButton(b, format);
+    buybar.innerHTML = V.buyBarHtml(b, format);
+    const priced = main.querySelector('.price-line');
+    if (priced) priced.innerHTML = V.priceLine(b, format);
+    paintDelivery(bookId, format);
+    checkDelivery(bookId, format).then(() => { if (formatShown(bookId) === format) paintDelivery(bookId, format); });
     syncBuybar();
     const track = main.querySelector('.stage-track');
     if (track) {
@@ -900,7 +1210,7 @@
   document.addEventListener('input', (event) => {
     const el = event.target;
     if (el.id === 'si-phone') {
-      const digits = el.value.replace(/\D/g, '').replace(/^91(?=\d{10})/, '').slice(0, 10);
+      const digits = el.value.replace(/\D/g, '').replace(/^(?:91|0)(?=\d{10})/, '').slice(0, 10);
       el.value = digits.length > 5 ? `${digits.slice(0, 5)} ${digits.slice(5)}` : digits;
       return;
     }
@@ -915,11 +1225,18 @@
       refreshOrderList();
       return;
     }
+    if (el.name === 'pincode') {
+      el.value = el.value.replace(/\D/g, '').slice(0, 6);
+      if (el.form?.dataset.form === 'deliver') {
+        if (el.value.length === 6) el.form.requestSubmit();
+        return;
+      }
+      if (D.isPincode(el.value)) fillPlace(el.form);
+    }
+    if (el.name === 'city') delete el.dataset.filled;
     if (el.dataset.action === 'checkout-pin' && D.isPincode(el.value)) {
       state.pincode = el.value;
-      $('#summary').innerHTML = V.summaryHtml();
-      const extra = $('.ck-extra');
-      if (extra) extra.innerHTML = V.checkoutExtras();
+      cartChanged();
     }
   });
 
@@ -946,6 +1263,59 @@
     }
   });
 
+  /* The pincode knows the state, and in big cities the city. What the customer typed themselves is not written over. */
+  async function fillPlace(form) {
+    if (!api.pincode || !form || !form.elements.state) return;
+    const { pincode, city, state: region } = form.elements;
+    const asked = pincode.value;
+    try {
+      const place = await api.pincode(asked);
+      if (!form.isConnected || pincode.value !== asked) return;
+      showError(pincode, '');
+      if (!place.states.includes(region.value)) { [region.value] = place.states; paintSelect(region); showError(region, ''); }
+      if (!city.value.trim() || city.dataset.filled) {
+        city.value = place.city;
+        if (place.city) { city.dataset.filled = '1'; showError(city, ''); }
+      }
+    } catch (error) {
+      if (form.isConnected && pincode.value === asked && error.code === 'bad_pincode') showError(pincode, error.message);
+    }
+  }
+
+  async function submitDeliver(form) {
+    const { book, format } = form.dataset;
+    const pincode = form.elements.pincode.value.trim();
+    if (!D.isPincode(pincode)) { U.toast('Enter a 6-digit pincode.'); form.elements.pincode.focus(); return; }
+    state.pincode = pincode;
+    state.deliverEdit = '';
+    U.persist();
+    await checkDelivery(book, format);
+    if (formatShown(book) !== format || state.pincode !== pincode) return;
+    const typing = form.contains(document.activeElement);
+    paintDelivery(book, format);
+    /* The field has gone, so the keyboard closes and the focus stays in the box. */
+    if (typing) main.querySelector('.deliver .dl-change, .deliver input')?.focus({ preventScroll: true });
+  }
+
+  async function submitFind(form) {
+    const { orderId, email } = form.elements;
+    const badId = !/\d{4,}/.test(orderId.value);
+    const badEmail = !api.normaliseEmail(email.value);
+    showError(orderId, badId ? 'Enter the order number from your email, such as IF-10500.' : '');
+    showError(email, badEmail ? 'Enter an email such as name@example.com.' : '');
+    if (badId || badEmail) { (badId ? orderId : email).focus(); return; }
+    const button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    try {
+      await api.orders.find({ orderId: orderId.value.trim(), email: email.value.trim() });
+      state.findSent = true;
+      render();
+    } catch (error) {
+      button.disabled = false;
+      U.toast(apiMessage(error));
+    }
+  }
+
   function showError(input, message) {
     const error = input.closest('.field').querySelector('.field-error');
     error.textContent = message;
@@ -953,21 +1323,36 @@
     input.setAttribute('aria-invalid', String(Boolean(message)));
   }
 
-  function subscribe(form) {
+  /* A form that is only an email address: the footer's newsletter, and "tell me when it is back". */
+  async function sendEmailForm(form, send, done) {
     const input = form.elements.email;
-    const ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.value.trim());
-    showError(input, ok ? '' : 'Enter an email such as name@example.com.');
-    if (!ok) return input.focus();
-    form.reset();
-    return U.toast('This is a mockup, so nothing was sent.');
+    const button = form.querySelector('button[type=submit]');
+    showError(input, '');
+    button.disabled = true;
+    try {
+      await send(input.value.trim());
+      form.reset();
+      done();
+    } catch (error) {
+      const message = error && error.fields && error.fields.email;
+      if (message) { showError(input, message); input.focus(); } else U.toast(apiMessage(error));
+    } finally { button.disabled = false; }
   }
+  const subscribe = (form) => sendEmailForm(form, api.newsletter.join, () => U.toast(api.remote ? 'Almost done. Open the link in the email we just sent you.' : 'This is a mockup, so nothing was sent.'));
+  const postStockAlert = (form) => sendEmailForm(form, (email) => api.stockAlerts.ask({ bookId: form.dataset.book, format: form.dataset.format, email }), () => {
+    U.closeSheet();
+    U.toast('Done. We will email you when it is back.');
+  });
 
   const clearError = (input) => showError(input, '');
 
   /* ---- checkout and payment ---- */
   let pendingPayment = null;
-  /* Signing in is by mobile number only, so a remembered email choice is ignored. */
-  const savedMode = () => 'phone';
+  /* The last way this person signed in. The sign-in box falls back to one that works. The design files use the number only. */
+  const savedMode = () => {
+    if (!api.remote) return 'phone';
+    try { return localStorage.getItem('if-signin-mode') === 'email' ? 'email' : 'phone'; } catch { return 'phone'; }
+  };
   let signin = { then: '', mode: savedMode(), phone: '', email: '', demoCode: '' };
   /* Checkout asks for an account first. Someone who chooses "Continue as guest" is let through for the rest of the visit. */
   let guestOk = false;
@@ -1023,8 +1408,28 @@
     }, true);
   })(document.getElementById('sheet'));
 
+  const CONTACT_KEY = 'if-typed-contact';
+  function saveTypedContact() {
+    try { sessionStorage.setItem(CONTACT_KEY, JSON.stringify(state.typedContact)); } catch { /* it still works until the page is reloaded */ }
+  }
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(CONTACT_KEY)) || {};
+    state.typedContact = { phone: api.normalisePhone(kept.phone), email: api.normaliseEmail(kept.email) };
+  } catch { /* nothing was kept */ }
+
+  /* Only a complete number or email is kept. A box left empty keeps what was typed before. */
+  function rememberContact(form) {
+    const typed = (name) => form?.elements[name]?.value;
+    state.typedContact = {
+      phone: api.normalisePhone(typed('phone')) || state.typedContact.phone,
+      email: api.normaliseEmail(typed('email')) || state.typedContact.email,
+    };
+    saveTypedContact();
+  }
+
   function showSignIn() {
-    U.openSheet('Sign in', V.signInHtml({ mode: signin.mode, guest: signin.then === 'checkout' }), { popup: true });
+    if (api.remote && !state.sms) signin.mode = 'email';
+    U.openSheet('Sign in', V.signInHtml({ mode: signin.mode, ...state.typedContact, guest: signin.then === 'checkout' }), { popup: true });
     focusSignInField();
   }
 
@@ -1052,16 +1457,47 @@
   /* The order that was just placed, so the confirmation can play once its page is on screen. */
   let freshOrder = null;
 
-  function finishOrder(orderId) {
-    freshOrder = { orderId, bookIds: [...new Set(U.chosen().map((l) => l.bookId))] };
+  /* What was bought leaves the cart. Paying for an older order leaves the rest of the cart alone. */
+  function finishOrder(orderId, lines) {
+    freshOrder = { orderId, bookIds: [...new Set(lines.map((l) => l.bookId))] };
     loadConfirm();
-    state.cart = state.cart.filter((l) => l.selected === false);
+    state.cart = state.cart.filter((l) => l.selected === false || !lines.some((b) => b.bookId === l.bookId && b.format === l.format));
     state.cart.forEach((l) => delete l.selected);
     state.coupon = '';
+    state.quote = null;
+    attempt = null;
+    pendingPayment = null;
     updateCount();
     U.closeSheet();
     if (location.hash === `#/order/${orderId}`) navigate();
     else location.hash = `#/order/${orderId}`;
+  }
+
+  /* One press of the button is one order, however often the request is sent. The key stays the same until something in the
+     order changes; then the new order takes the place of the unpaid one. */
+  let attempt = null;
+  const newKey = () => Array.from(root.crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
+  function attemptFor(order) {
+    const print = JSON.stringify(order);
+    if (!attempt || attempt.print !== print) attempt = { print, key: newKey(), replaces: attempt?.orderId };
+    return attempt;
+  }
+  async function sendOrder(order) {
+    const send = () => {
+      const { key, replaces } = attemptFor(order);
+      return api.checkout({ ...order, requestKey: key, shownTotal: V.amounts().total, ...(replaces ? { replaces } : {}) });
+    };
+    let placed;
+    try {
+      placed = await send();
+    } catch (error) {
+      /* The unpaid order this key belongs to was let go, so this is a new one. */
+      if (error.code !== 'order_lapsed') throw error;
+      attempt = null;
+      placed = await send();
+    }
+    attempt.orderId = placed.orderId;
+    return placed;
   }
 
   const phoneWidth = () => root.matchMedia('(max-width: 719px)').matches;
@@ -1073,8 +1509,9 @@
       email: [(v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'Enter an email such as name@example.com.'],
       phone: [(v) => Boolean(api.normalisePhone(v)), 'Enter a 10-digit Indian mobile number.'],
       address: [(v) => v.length > 5, 'Enter your house, street and area.'],
-      city: [(v) => v.length > 1, 'Enter your city.'],
       pincode: [D.isPincode, 'Enter a 6-digit pincode.'],
+      city: [(v) => v.length > 1, 'Enter your city.'],
+      state: [Boolean, 'Choose your state.'],
     };
     const values = {};
     let firstBad = null;
@@ -1101,7 +1538,7 @@
   function refreshCheckoutPhone(form) {
     const physical = Boolean(form.elements.address);
     const read = (name) => (form.elements[name] ? form.elements[name].value.trim() : '');
-    const values = { name: read('name'), email: read('email'), phone: read('phone'), address: read('address'), address2: read('address2'), city: read('city'), pincode: read('pincode') };
+    const values = { name: read('name'), email: read('email'), phone: read('phone'), address: read('address'), address2: read('address2'), landmark: read('landmark'), city: read('city'), state: read('state'), pincode: read('pincode') };
     form.querySelector('.ck-body').innerHTML = V.addressBox(values, physical);
     const change = form.querySelector('.ck-change');
     const adding = Boolean(form.querySelector('.ck-empty'));
@@ -1124,48 +1561,67 @@
       actions['ck-continue']({ closest: () => form });
       return;
     }
+    if (form.dataset.busy) return;
     const values = validateDetails(form);
     if (!values) return;
+    const way = form.elements.payment?.value;
+    if (!way) return;
+    form.dataset.busy = '1';
     /* Phones pay from the chosen option's own button; wider screens use the one below the form. */
     const submits = [...form.querySelectorAll('.checkout-submit, .pay-now')];
     const labels = submits.map((button) => button.textContent);
     submits.forEach((button) => { button.disabled = true; button.textContent = 'Placing your order…'; });
+    const read = (name) => (form.elements[name] ? form.elements[name].value.trim() : '');
+    const address = values.address ? { line1: values.address, line2: read('address2'), landmark: read('landmark'), city: values.city, state: values.state, pincode: values.pincode } : null;
+    const contact = { name: values.name, email: values.email, phone: values.phone };
     try {
-      const placed = await api.checkout({
-        lines: U.chosen().map(({ bookId, format, qty }) => ({ bookId, format, qty })),
-        coupon: state.coupon,
-        contact: { name: values.name, email: values.email, phone: values.phone },
-        address: { line1: values.address || '', line2: form.elements.address2 ? form.elements.address2.value : '', city: values.city || '', pincode: values.pincode || '' },
-        paymentMethod: form.elements.payment.value,
-      });
+      const lines = orderLines();
+      const placed = await sendOrder({ lines, coupon: state.coupon, contact, address: address || { line1: '', line2: '', city: '', pincode: '' }, paymentMethod: way });
       if (form.elements.remember?.checked) {
-        await api.profile.remember({
-          name: values.name, email: values.email, phone: values.phone,
-          address: values.address ? { line1: values.address, line2: form.elements.address2.value, city: values.city, pincode: values.pincode } : null,
-        }).catch(() => U.toast('Your order is placed, but we could not save these details.'));
+        await api.profile.remember({ ...contact, address }).catch(() => U.toast('Your order is placed, but we could not save these details.'));
       }
-      if (placed.payment) openPayment(placed); else finishOrder(placed.orderId);
+      if (placed.payment) openPayment({ ...placed, lines }); else finishOrder(placed.orderId, lines);
     } catch (error) {
-      const fields = (error && error.fields) || {};
-      let first = null;
-      Object.entries(fields).forEach(([name, message]) => {
-        const input = form.elements[name];
-        if (input && input.closest('.field')) {
-          showError(input, message);
-          first = first || input;
-        } else if (name === 'payment') {
-          const note = $('#e-payment');
-          if (note) { note.textContent = message; note.hidden = false; }
-        }
-      });
-      if (first) first.focus(); else U.toast(apiMessage(error));
+      await orderRefused(form, error);
     } finally {
+      delete form.dataset.busy;
       submits.forEach((button, i) => { button.disabled = false; button.textContent = labels[i]; });
     }
   }
 
+  /* The server's names for the address lines, where the form uses others. */
+  const FIELD_NAMES = { line1: 'address', line2: 'address2' };
+
+  /* Why the order was not taken: beside the field when it is about one, otherwise in a message with the new amounts on screen. */
+  async function orderRefused(form, error) {
+    if (['offer_refused', 'price_changed', 'book_gone'].includes(error.code)) {
+      if (error.code === 'offer_refused') state.coupon = '';
+      if (!dropGone(error)) U.toast(apiMessage(error));
+      state.quote = null;
+      updateCount();
+      await refreshQuote({ force: true });
+      repaintCart();
+      return;
+    }
+    let first = null;
+    Object.entries(error.fields || {}).forEach(([name, message]) => {
+      const input = form.elements[FIELD_NAMES[name] || name];
+      if (input && input.closest?.('.field')) {
+        showError(input, message);
+        first = first || input;
+      } else if (name === 'payment') {
+        const note = $('#e-payment');
+        if (note) { note.textContent = message; note.hidden = false; }
+      }
+    });
+    if (!first) { U.toast(apiMessage(error)); return; }
+    form.classList.add('is-editing');
+    form.dataset.step = 'review';
+    first.focus();
+  }
+
   async function payNow(form) {
-    const checks = form.elements.upi
+    const checks = api.remote ? {} : form.elements.upi
       ? { upi: [(v) => /^[\w.-]{2,}@[a-z]{2,}$/i.test(v), 'Enter a UPI ID such as name@bank.'] }
       : {
         card: [(v) => /^\d{13,19}$/.test(v.replace(/\s/g, '')), 'Enter the card number.'],
@@ -1187,9 +1643,12 @@
     try {
       const charge = await api.payments.gatewayCharge({ orderId });
       await api.payments.verify(charge);
-      finishOrder(orderId);
+      finishOrder(orderId, pendingPayment.lines);
     } catch (error) {
-      openPayment(pendingPayment, { error: apiMessage(error) });
+      /* The answer to an earlier try may have been lost on the way: if the order is paid, it is paid. */
+      const order = error.code === 'not_payable' ? await api.orders.get(orderId).catch(() => null) : null;
+      if (order && order.payment.status === 'paid') finishOrder(orderId, pendingPayment.lines);
+      else openPayment(pendingPayment, { error: apiMessage(error) });
     }
   }
 
@@ -1197,7 +1656,7 @@
   /* Sends a profile form, shows what the server refused beside each field, then redraws the page. */
   async function submitProfileForm(form, send, done) {
     const button = form.querySelector('button[type=submit]');
-    const inputs = [...form.querySelectorAll('.field input')];
+    const inputs = [...form.querySelectorAll('.field input, .field select')];
     inputs.forEach(clearError);
     button.disabled = true;
     try {
@@ -1207,7 +1666,7 @@
       U.toast(done);
     } catch (error) {
       button.disabled = false;
-      const fields = (error && error.fields) || {};
+      const fields = Object.fromEntries(Object.entries((error && error.fields) || {}).map(([name, message]) => [FIELD_NAMES[name] || name, message]));
       const bad = inputs.filter((input) => fields[input.name]);
       bad.forEach((input) => showError(input, fields[input.name]));
       if (bad.length) bad[0].focus(); else U.toast(apiMessage(error));
@@ -1216,7 +1675,7 @@
 
   const saveProfile = (form) => submitProfileForm(form, (values) => api.profile.update(values), 'Profile saved.');
   const saveAddress = (form) => submitProfileForm(form, (values) => api.profile.saveAddress({
-    id: form.dataset.id || undefined, line1: values.address, line2: values.address2, city: values.city,
+    id: form.dataset.id || undefined, line1: values.address, line2: values.address2, landmark: values.landmark, city: values.city, state: values.state,
     pincode: values.pincode, isDefault: form.elements.isDefault.checked,
   }), 'Address saved.');
 
@@ -1224,10 +1683,13 @@
   async function postReturn(form) {
     const button = form.querySelector('button[type=submit]');
     const reason = (form.querySelector('input[name=reason]:checked') || {}).value || '';
+    const [bookId, format] = form.elements.book.value.split('|');
     button.disabled = true;
-    ['#e-ret-reason', '#e-ret-note'].forEach((id) => { const note = $(id); if (note) note.hidden = true; });
+    form.querySelectorAll('.field-error').forEach((note) => { note.hidden = true; });
+    const typed = (name) => form.elements[name].value;
+    const refundTo = form.elements.refundKind ? { kind: typed('refundKind'), upi: typed('upi'), name: typed('accountName'), account: typed('account'), ifsc: typed('ifsc') } : null;
     try {
-      await api.returns.request({ orderId: form.dataset.order, bookId: form.elements.book.value, reason, note: form.elements.note.value });
+      await api.returns.request({ orderId: form.dataset.order, bookId, ...(format ? { format } : {}), reason, note: form.elements.note.value, ...(refundTo ? { refundTo } : {}) });
       U.closeSheet();
       await navigate({ keepPlace: true });
       U.toast('Return requested. We will email you the next steps.');
@@ -1238,6 +1700,7 @@
         const note = $(`#e-ret-${name}`);
         if (note) { note.textContent = message; note.hidden = false; }
       });
+      form.querySelector('.field-error:not([hidden])')?.parentElement.querySelector('input, textarea')?.focus();
       if (!Object.keys(fields).length) U.toast(apiMessage(error));
     }
   }
@@ -1245,6 +1708,14 @@
   /* Picking a reason clears the "Choose a reason" message straight away. */
   document.addEventListener('change', (event) => {
     if (event.target.matches('[data-form="cancel"] input[name=reason]')) $('#e-cx-reason').hidden = true;
+    if (event.target.matches('[data-form="return"] input[name=reason]')) $('#e-ret-reason').hidden = true;
+    if (event.target.matches('[data-form="return"] input[name=refundKind]')) {
+      event.target.form.querySelectorAll('[data-refund]').forEach((part) => { part.hidden = part.dataset.refund !== event.target.value; });
+    }
+  });
+  document.addEventListener('input', (event) => {
+    if (!event.target.matches('[data-form="return"] .field input, [data-form="return"] .field textarea')) return;
+    event.target.closest('.field').querySelector('.field-error').hidden = true;
   });
 
   async function postCancel(form) {
@@ -1267,7 +1738,8 @@
       /* Replace, so Back does not return to a cancel form for an order that is already cancelled. */
       if (cameFrom === '#/orders') history.back();
       else location.replace('#/orders');
-      U.toast(cancelled.refundOwed ? `Your order is cancelled. ${U.money(cancelled.refundOwed)} will go back to your original payment method.` : 'Your order is cancelled.');
+      const refund = V.refundOf(cancelled);
+      U.toast(refund ? `Your order is cancelled. ${U.money(refund.amount)} will go back to your original payment method.` : 'Your order is cancelled.');
     } catch (error) {
       button.disabled = false;
       const fields = (error && error.fields) || {};
@@ -1362,6 +1834,13 @@
     const mode = form.dataset.mode === 'email' ? 'email' : 'phone';
     const input = form.elements[mode];
     const button = form.querySelector('button[type=submit]');
+    if (mode === 'email' && !api.normaliseEmail(input.value)) {
+      showError(input, 'Enter an email such as name@example.com.');
+      input.focus();
+      return;
+    }
+    if (form.dataset.then) signin.then = form.dataset.then;
+    rememberContact(form);
     button.disabled = true;
     button.textContent = 'Sending code…';
     try {
@@ -1379,7 +1858,7 @@
         signin.mode = mode;
         signin.phone = mode === 'phone' ? api.normalisePhone(input.value) : '';
         signin.email = mode === 'email' ? api.normaliseEmail(input.value) : '';
-        signin.demoCode = api.DEMO_OTP;
+        signin.demoCode = api.DEMO_OTP || '';
         showCodeStep(mode, error.retryIn);
         U.toast('We already sent a code. Use that one, or wait to ask for another.');
         return;
@@ -1409,6 +1888,13 @@
     }
   }
 
+  /* Someone who followed a link to an order may sign in as another person, so this looks before it says so. */
+  async function sayDetailsSaved() {
+    const id = state.orderView?.id;
+    const mine = await api.orders.list().catch(() => []);
+    U.toast(mine.some((o) => o.id === id) ? 'Saved. This order is now in your account.' : 'You are signed in.');
+  }
+
   async function verifyCode(form) {
     const input = form.elements.code;
     const button = form.querySelector('button[type=submit]');
@@ -1419,12 +1905,15 @@
     button.textContent = 'Verifying…';
     try {
       await api.auth.verify({ ...(signin.mode === 'email' ? { email: signin.email } : { phone: signin.phone }), code: input.value });
+      /* Books saved before signing in join the ones on the account. */
+      if (api.favourites) await api.favourites.merge(state.favourites).then(takeFavourites).catch(() => U.toast('You are signed in, but we could not add the books you saved here.'));
       stopCodeHelpers();
       form.querySelector('[data-otp]')?.classList.add('is-ok');
       if (!calm) await new Promise((resolve) => { setTimeout(resolve, 950); });
       U.closeSheet();
-      U.toast('You are signed in.');
+      if (then !== 'save-details') U.toast('You are signed in.');
       await navigate({ keepPlace: true });
+      if (then === 'save-details') { await sayDetailsSaved(); return; }
       if (then === 'checkout') { signin.then = ''; location.hash = '#/checkout'; return; }
       if (then.startsWith('review:')) {
         const id = then.slice(7);
@@ -1461,7 +1950,7 @@
       await api.reviews.create({ bookId, rating, title: form.elements.title.value, text: form.elements.text.value });
       U.closeSheet();
       await navigate({ keepPlace: true });
-      U.toast('Thank you. Your review is live.');
+      U.toast(api.remote ? 'Thank you. Your review will show once we have checked it.' : 'Thank you. Your review is live.');
     } catch (error) {
       button.disabled = false;
       const fields = (error && error.fields) || {};
@@ -1507,11 +1996,37 @@
     }
   }
 
+  async function postManuscript(form) {
+    const names = ['name', 'email', 'title', 'genre', 'words', 'synopsis', 'file'];
+    const show = (fields) => {
+      names.forEach((n) => { const slot = form.querySelector(`#e-m-${n}`); if (slot) { slot.textContent = fields[n] || ''; slot.hidden = !fields[n]; } });
+      const first = names.find((n) => fields[n]);
+      if (first) form.querySelector(`#m-${first}`).focus();
+    };
+    const [file] = form.elements.file.files;
+    if (file && file.size > 15 * 1024 * 1024) { show({ file: 'That file is over 15 MB.' }); return; }
+    show({});
+    const button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    button.textContent = 'Sending…';
+    try {
+      const { id } = await api.manuscripts.send(new FormData(form));
+      form.innerHTML = '<h2 class="pg-h2" tabindex="-1">Thank you</h2><p>We have your manuscript and have emailed you to say so. We will write again when we have read it.</p>';
+      form.append(Object.assign(document.createElement('p'), { textContent: `Its number is ${id}.` }));
+      form.querySelector('h2').focus();
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = 'Send manuscript';
+      const fields = (error && error.fields) || {};
+      if (Object.keys(fields).length) show(fields); else U.toast(apiMessage(error));
+    }
+  }
+
   document.addEventListener('submit', (event) => {
     event.preventDefault();
     const form = event.target;
     const handlers = {
-      checkout: placeOrder, news: subscribe, gateway: payNow, 'signin-phone': sendCode, 'signin-code': verifyCode, review: postReview, contact: postMessage, feedback: postFeedback, profile: saveProfile, address: saveAddress, return: postReturn, cancel: postCancel,
+      checkout: placeOrder, news: subscribe, gateway: payNow, 'signin-phone': sendCode, 'signin-code': verifyCode, review: postReview, 'stock-alert': postStockAlert, contact: postMessage, manuscript: postManuscript, feedback: postFeedback, profile: saveProfile, address: saveAddress, return: postReturn, cancel: postCancel, deliver: submitDeliver, 'find-order': submitFind,
     };
     handlers[form.dataset.form]?.(form);
   });
@@ -1616,6 +2131,7 @@
     confirmRun?.destroy(true);
     confirmRun = null;
     state.editingAddress = null;
+    state.findSent = false;
     setAccountMenu(false);
     U.closeSheet();
     root.IFReader.close();
@@ -1632,4 +2148,10 @@
   updateCount();
   updateFavCount();
   scheduleOffer();
+  /* Back from the link in the newsletter email. */
+  const news = new URLSearchParams(location.search).get('news');
+  if (news) {
+    root.history.replaceState(root.history.state, '', location.pathname);
+    U.toast(news === 'joined' ? 'You have joined our newsletter. Thank you.' : 'That link has ended. Enter your email below to get a new one.');
+  }
 })(window);

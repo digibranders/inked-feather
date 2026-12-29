@@ -12,7 +12,8 @@ export const metadata: Metadata = {
   robots: indexingAllowed ? { index: true, follow: true } : { index: false, follow: false, nocache: true },
   title: { default: 'Inked Feather Publication', template: '%s | Inked Feather' },
   description: 'Books from Inked Feather Publication in hardcover, paperback and e-book, shipped from the warehouse nearest you.',
-  icons: { icon: '/assets/logo-feather.webp' },
+  icons: { icon: '/assets/logo-feather.webp', apple: '/assets/app/apple-touch-icon.png' },
+  appleWebApp: { title: 'Inked Feather', statusBarStyle: 'default' },
   openGraph: { siteName: 'Inked Feather Publication', locale: 'en_IN', type: 'website' },
 };
 

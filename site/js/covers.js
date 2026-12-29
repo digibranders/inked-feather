@@ -95,11 +95,12 @@
       <path stroke="#8e969f" stroke-width="10" d="M114 290v262M286 290v262"/>`,
   };
 
-  /* cloth: the binding. ink: title and border. frame: the shape of the picture. stage: the glow behind the book. */
+  /* cloth: the binding. ink: title and border. frame: the shape of the picture. stage: the glow behind the book.
+     jacket: how the spine is printed. lowArt: the title is high on the cover, so the spine uses the lower part of the picture. */
   const STYLE = {
-    'that-opd-patient': { cloth: '#1b2433', ink: '#e9e0cf', frame: 'arch', spine: '#1b2433', stage: '#1a2536' },
+    'that-opd-patient': { cloth: '#1b2433', ink: '#e9e0cf', frame: 'arch', spine: '#1b2433', stage: '#1a2536', jacket: 'wrap', lowArt: true },
     'last-breaths': { cloth: '#050a11', ink: '#f3e3d8', frame: 'oval', spine: '#050a11', stage: '#6c3f5a', spineArt: 'assets/spines/last-breaths.webp' },
-    'please-god': { cloth: '#1a1610', ink: '#e8c46a', frame: 'arch', spine: '#1a1610', stage: '#3a2d12' },
+    'please-god': { cloth: '#1a1610', ink: '#e8c46a', frame: 'arch', spine: '#1a1610', stage: '#3a2d12', jacket: 'wrap', lowArt: true },
     'salt-road': { cloth: '#e8d7b0', ink: '#3a2a18', frame: 'oval', spine: '#e8d7b0', stage: '#7c3a20' },
     'night-ferry': { cloth: '#14464f', ink: '#f3e7c8', frame: 'arch', spine: '#14464f', stage: '#0b3a46' },
     'attar': { cloth: '#7b1f3a', ink: '#f7e6d2', frame: 'oval', spine: '#7b1f3a', stage: '#62132c' },

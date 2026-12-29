@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { shopState } from './server/catalogue-state.ts';
 
-/* The catalogue lives in the storefront's own data file, so the server and the browser read one source. */
+/* What page titles, search engines and the sitemap need. From the database when there is one, else the built-in samples. */
 export interface Book {
   id: string;
   title: string;
@@ -10,44 +11,35 @@ export interface Book {
   pages: number;
   year: number;
   blurb: string;
+  isbn?: string;
   prices: { hardcover?: number; paperback?: number; ebook?: number };
+  /* Editions sold on another website: printed copies and the e-book apart. */
+  sales?: { print?: unknown; ebook?: unknown };
 }
-
 export interface Author {
   id: string;
   name: string;
-  from: string;
   writes: string;
   quote: string;
-  bio: string[];
+}
+export interface Catalogue {
+  books: Book[];
+  authors: Author[];
 }
 
-interface Catalogue {
-  BOOKS: Book[];
-  AUTHORS: Author[];
-}
-
-function loadCatalogue(): Catalogue {
+function samples(): Catalogue {
   const source = readFileSync(join(process.cwd(), 'public', 'js', 'data.js'), 'utf8');
-  const sandbox: { exports: Partial<Catalogue> } = { exports: {} };
+  const sandbox: { exports: { BOOKS?: Book[]; AUTHORS?: Author[] } } = { exports: {} };
   new Function('module', source)(sandbox);
   const { BOOKS, AUTHORS } = sandbox.exports;
   if (!BOOKS || !AUTHORS) throw new Error('public/js/data.js did not export BOOKS and AUTHORS. Run "npm run sync".');
-  return { BOOKS, AUTHORS };
+  return { books: BOOKS, authors: AUTHORS };
 }
 
-const data = loadCatalogue();
+export const readCatalogue = async (): Promise<Catalogue> => (process.env.DATABASE_URL ? shopState() : samples());
 
-export const books: readonly Book[] = data.BOOKS;
-export const authors: readonly Author[] = data.AUTHORS;
-export const bookById = (id: string): Book | undefined => books.find((book) => book.id === id);
-export const authorById = (id: string): Author | undefined => authors.find((author) => author.id === id);
-
-export const INFO_PAGES = [
-  'about', 'publishing', 'faqs', 'contact', 'shipping', 'returns', 'trade', 'how-to-order', 'catalogue', 'terms', 'privacy', 'cookies',
-] as const;
-
-export function lowestPrice(book: Book): number {
-  const prices = Object.values(book.prices).filter((value): value is number => typeof value === 'number');
-  return Math.min(...prices);
+/* The lowest price among the formats bought at our own checkout, or null when every one is sold elsewhere. */
+export function priceSoldHere(book: Pick<Book, 'prices' | 'sales'>): number | null {
+  const here = Object.entries(book.prices).filter(([format]) => !book.sales?.[format === 'ebook' ? 'ebook' : 'print']).map(([, price]) => price);
+  return here.length ? Math.min(...here) : null;
 }

@@ -10,6 +10,27 @@
   const readButton = (book, className) => (root.IFReader.has(book.id)
     ? `<button type="button" class="${className}" data-action="read" data-book="${book.id}">Read ${root.IFReader.FREE_PAGES} pages free</button>` : '');
 
+  /* True on the real server. The design files run on a mock with a few demo controls, which the real shop never shows. */
+  const onServer = () => Boolean(root.IFApi && root.IFApi.remote);
+  /* An order keeps the names of its books, so it still reads well after a book has left the shop. */
+  const lineBook = (line) => D.bookById(line.bookId) || { id: '', title: line.title || 'A book we no longer sell', author: '' };
+  const lineCover = (line) => (D.bookById(line.bookId) ? cover(D.bookById(line.bookId))
+    : `<span class="cover frame-round" style="--cloth:#162b52;--cover-ink:#f7f4ec"><span class="cover-body"><span class="cover-top"><span class="cover-title">${esc(lineBook(line).title)}</span></span></span></span>`);
+
+  /* The amounts for the ticked books. The server's own answer is used when it is for exactly this cart; until it arrives,
+     and in the design files, the same sums are made here. */
+  const quoteKey = () => JSON.stringify([U.chosen().map((l) => [l.bookId, l.format, l.qty]), state.coupon, state.pincode]);
+  const freshQuote = () => (state.quote && state.quote.key === quoteKey() ? state.quote : null);
+  function amounts() {
+    const quote = freshQuote();
+    if (quote) return { sub: quote.subtotal, off: quote.discount, ship: quote.shipping, total: quote.total, code: quote.discount ? quote.coupon.code : '' };
+    const lines = U.chosen();
+    const sub = D.subtotal(lines);
+    const off = D.discountFor(lines, state.coupon);
+    const ship = D.shippingFor(lines, state.coupon);
+    return { sub, off, ship, total: sub + ship - off, code: off ? state.coupon : '' };
+  }
+
   function reviewCard(review, compact = false) {
     return `<article class="review-card${compact ? ' review-card-compact' : ''}">
       <div class="review-card-head">
@@ -25,6 +46,7 @@
   const feedbackFor = (book) => state.feedback[book.id] || D.reviewData(book);
 
   const STARS = [5, 4, 3, 2, 1];
+  const counted = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
   /* Who may review: only people who bought this book. The server enforces it; this tells them where they stand. */
   function reviewCta(book) {
@@ -51,13 +73,22 @@
       <button type="submit" class="btn btn-solid btn-block">Post review</button></form>`;
   }
 
+  /* For a sold-out edition. One email, once. */
+  function stockAlertForm(book, format) {
+    return `<form data-form="stock-alert" data-book="${book.id}" data-format="${format}" novalidate>
+      <p class="sheet-lede">${esc(book.title)}, ${D.FORMATS[format].label.toLowerCase()}, is out of stock. We will send you one email when you can buy it again.</p>
+      <div class="field"><label for="sa-email">Email</label><input id="sa-email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="name@example.com" value="${esc(state.session.email || '')}" aria-describedby="e-sa-email">
+        <p class="field-error" id="e-sa-email" role="alert" hidden></p></div>
+      <button type="submit" class="btn btn-solid btn-block">Email me</button></form>`;
+  }
+
   function ratingsPreview(book, feedback) {
     const path = `#/book/${book.id}/reviews`;
     return `<section class="book-ratings wrap" aria-labelledby="ratings-title-${book.id}">
       <h2 id="ratings-title-${book.id}">Ratings &amp; Reviews</h2>
       <a class="ratings-summary" href="${path}" aria-label="View all ratings and reviews for ${esc(book.title)}">
-        <span class="ratings-score"><strong>${feedback.average.toFixed(1)}</strong><span aria-hidden="true">★</span></span>
-        <span class="ratings-meta"><span>${feedback.ratingCount} ratings</span><span class="ratings-divider" aria-hidden="true"></span><span>${feedback.reviewCount} reviews</span></span>
+        ${feedback.ratingCount ? `<span class="ratings-score"><strong>${feedback.average.toFixed(1)}</strong><span aria-hidden="true">★</span></span>` : ''}
+        <span class="ratings-meta">${feedback.ratingCount ? `<span>${counted(feedback.ratingCount, 'rating')}</span><span class="ratings-divider" aria-hidden="true"></span><span>${counted(feedback.reviewCount, 'review')}</span>` : '<span>No ratings yet</span>'}</span>
         <span class="ratings-chevron" aria-hidden="true">${icon('arrow')}</span>
       </a>
       <div class="customer-reviews-heading">
@@ -82,12 +113,24 @@
   const featuredId = () => homeSettings().featured || FEATURED_DEFAULT;
   const NIGHT_FROM = 8;
 
+  /* Three ways a printed spine is made: the cover art wraps round it, art above a plain colour, or ivory paper. Mixed as on a real shelf.
+     A book without a cover picture is bound in plain cloth. */
+  const JACKETS = ['wrap', 'panel', 'wrap', 'paper', 'panel'];
+  const LONG_TITLE = 18;
+  const THICKEST = 800;
   /* One book on the shelf: its spine, and its cover for when it is pulled forward. */
   function shelfBook(b, i) {
     const s = root.IFCovers.style(b.id);
-    return `<li class="shelf-item" data-book="${b.id}" style="--i:${i};--h:${90 + (hash(b.id) % 9)}%;--w:${s.spineArt ? 36 : 34 + Math.round(b.pages / 9)}px;--spine:${s.spine};--on-spine:${isLight(s.spine) ? '#2b1d10' : '#e6c67f'};--book:${s.stage}">
-      <button type="button" class="spine${s.spineArt ? ' has-art' : ''}"${s.spineArt ? ` style="--spine-art:url(../${s.spineArt})"` : ''} data-action="shelf-pick" data-book="${b.id}" aria-pressed="false" aria-label="${esc(b.title)}, ${esc(b.author)}">
-        <span class="spine-title">${esc(b.title)}</span><span class="spine-author">${esc(b.author.length > 22 ? b.author.split(' ').pop() : b.author)}</span></button>
+    const photo = root.IFCovers.photo(b.id);
+    const title = b.title.replace(/\u2019/g, "'");
+    const by = b.author.length > 11 ? b.author.split(' ').pop() : b.author;
+    const jacket = s.spineArt ? 'has-art' : `is-${photo ? s.jacket || JACKETS[i % JACKETS.length] : 'cloth'}${s.lowArt ? ' is-low' : ''}`;
+    const thickness = s.spineArt ? 36 : 40 + Math.round(Math.min(b.pages || 200, THICKEST) / 11);
+    const style = s.spineArt ? `--spine-art:url(../${s.spineArt})` : `--len:${title.length};--by:${by.length}`;
+    return `<li class="shelf-item" data-book="${b.id}" style="--i:${i};--h:${88 + (hash(b.id) % 11)}%;--w:${thickness}px;--spine:${s.spine};--on-spine:${isLight(s.spine) ? '#2b1d10' : '#f3e6c8'};--book:${s.stage}">
+      <button type="button" class="spine ${jacket}" style="${style}" data-action="shelf-pick" data-book="${b.id}" aria-pressed="false" aria-label="${esc(b.title)}, ${esc(b.author)}">
+        ${photo && !s.spineArt ? `<span class="spine-art"><img class="spine-pic" src="${photo}" alt="" decoding="async" draggable="false"></span>` : ''}
+        <span class="spine-title${title.length > LONG_TITLE ? ' is-long' : ''}">${esc(title)}</span><span class="spine-author">${esc(by)}</span><span class="spine-mark"></span></button>
       <a class="shelf-cover" href="#/book/${b.id}" tabindex="-1" aria-hidden="true">${cover(b)}</a></li>`;
   }
 
@@ -115,8 +158,11 @@
 
   /* The hero: a sunlit reading room with every book on one shelf. Pull one forward, then open it. */
   function hero() {
-    /* The shelf holds sixteen books; the featured one is added if the publisher picked a book outside them. */
-    const onShelf = [...D.BOOKS.slice(12, 16), ...D.BOOKS.slice(0, 12)];
+    /* The shelf holds sixteen books: the ones the publisher picked for the home page, then the newest they added, then the catalogue.
+       The featured one is added if the publisher picked a book outside them. */
+    const chosenBooks = (homeSettings().picks || []).map((id) => D.bookById(id)).filter((b) => b && D.BOOKS.includes(b));
+    const recent = [...new Set([...chosenBooks, ...D.BOOKS.filter(D.isAdded).sort(D.newestFirst)])].slice(0, 10);
+    const onShelf = [...recent, ...[...D.BOOKS.slice(12, 16), ...D.BOOKS.slice(0, 12)].filter((b) => !recent.includes(b))].slice(0, 16);
     const featured = D.bookById(featuredId());
     if (featured && D.BOOKS.includes(featured) && !onShelf.includes(featured)) onShelf.unshift(featured);
     return `<section class="shelf-hero" data-view="shelf" aria-label="Our books on the shelf">
@@ -278,7 +324,7 @@
     const chosen = homeSettings();
     const books = (ids) => (ids || []).map((id) => D.bookById(id)).filter((b) => b && D.BOOKS.includes(b));
     const picked = books(chosen.picks);
-    const fresh = picked.length ? picked : D.BOOKS.filter((b) => b.year === 2026).sort((a, b) => Number(Boolean(b.latest)) - Number(Boolean(a.latest))).slice(0, 4);
+    const fresh = picked.length ? picked : D.BOOKS.filter((b) => b.year === 2026).sort(D.newestFirst).slice(0, 4);
     const earlier = D.BOOKS.filter((b) => b.year !== 2026).slice(0, 4);
     const html = `${hero()}
     ${shelf('New this season', fresh, true)}
@@ -353,7 +399,7 @@
       && (!authors.length || authors.includes(b.author))
       && (!free || root.IFReader.has(b.id))
       && (!q || `${b.title} ${b.author}`.toLowerCase().includes(q)));
-    const sorters = { new: (a, b) => b.year - a.year, low: (a, b) => price(a) - price(b), high: (a, b) => price(b) - price(a) };
+    const sorters = { new: D.newestFirst, low: (a, b) => price(a) - price(b), high: (a, b) => price(b) - price(a) };
     return list.sort(sorters[sort]);
   }
 
@@ -362,12 +408,19 @@
     return `${total} ${total === 1 ? 'title' : 'titles'}`;
   };
 
+  /* A long list comes a page at a time, so the foot of the page stays within reach on a phone. */
+  const BOOKS_PAGE = 24;
+
   const resultsHtml = () => {
+    const wanted = JSON.stringify(state.filters);
+    if (state.booksFor !== wanted) Object.assign(state, { booksFor: wanted, booksShown: BOOKS_PAGE });
     const list = filteredBooks();
     if (!list.length) {
       return `<div class="empty"><p>No book matches that.</p><button type="button" class="btn btn-line" data-action="clear-filters">Show all books</button></div>`;
     }
-    return `<div class="grid">${list.map(bookCard).join('')}</div>`;
+    const left = list.length - state.booksShown;
+    const more = left > 0 ? `<p class="more-books"><button type="button" class="btn btn-line" data-action="more-books">Show ${Math.min(left, BOOKS_PAGE)} more books</button></p>` : '';
+    return `<div class="grid">${list.slice(0, state.booksShown).map(bookCard).join('')}</div>${more}`;
   };
 
   const HEADINGS = { all: 'Books', hardcover: 'Hardcovers', paperback: 'Paperbacks', ebook: 'E-books' };
@@ -432,9 +485,22 @@
   }
 
   /* What a buyer wants to know about an e-book before paying, as e-book stores set it out. */
+  /* The stage colour, plus the publisher's backdrop picture and where the book sits, when they chose them. */
+  function stageVars(style, layout) {
+    const parts = [`--stage:${style.stage}`];
+    if (layout) {
+      if (layout.image) parts.push(`--stage-image:url('${layout.image}')`);
+      parts.push(`--book-scale:${layout.scale / 100}`, `--book-x:${layout.x}%`, `--book-y:${layout.y}%`);
+    }
+    return parts.join(';');
+  }
+
+  /* "EPUB", "PDF" or "EPUB and PDF", from the file the publisher uploaded. */
+  const kindsOf = (b) => (root.IFPublish ? root.IFPublish.ebookKinds(b.id) : ['EPUB', 'PDF']).join(' and ');
+
   function ebookInfo(b, shown) {
     const rows = [
-      ['Format', 'EPUB and PDF. The text reflows, so you can change the size.'],
+      ['Format', `${kindsOf(b)}. The text reflows, so you can change the size.`],
       ['Delivery', 'Instantly, in My library once you pay. A link is also emailed to you.'],
       ['Read on', 'Your phone, tablet or computer, here in the browser. You can also download it for another e-reader.'],
       ['Print length', `${b.pages || 'The same'} ${b.pages ? 'pages in print' : 'as the print edition'}`],
@@ -455,17 +521,78 @@
       <figcaption>${D.FORMATS[format].label} · ${w} × ${h} in (${cm(w)} × ${cm(h)} cm)</figcaption></figure></div>`;
   }
 
+  /* The printed price and what is saved on it, only when the shop sells below it. */
+  /* "Buy on Amazon", for a format sold on another website. It opens in a new tab. */
+  const outsideLink = (out, classes) => `<a class="${classes}${out.shop ? ` shop-${out.shop}` : ''}" href="${esc(out.url)}" target="_blank" rel="noopener noreferrer">${U.shopMark(out.shop)}Buy on ${esc(out.label)}<span class="sr-only"> (opens in a new tab)</span></a>`;
+  const isSoldOut = (b, format) => format !== 'ebook' && !D.outsideSale(b, format) && D.totalStock(b, format) === 0;
+
+  /* The main button under the formats. */
+  function buyButton(b, format) {
+    const out = D.outsideSale(b, format);
+    if (out) return outsideLink(out, 'btn btn-solid btn-block buy-main');
+    const soldOut = isSoldOut(b, format);
+    return `<button type="button" class="btn btn-solid btn-block buy-main" data-action="${soldOut ? 'stock-alert' : 'add'}" data-book="${b.id}" data-format="${format}">
+            ${soldOut ? 'Email me when it is back' : `Add to cart ${money(b.prices[format])}`}</button>`;
+  }
+
+  /* The bar that stays at the foot of a phone screen. */
+  function buyBarHtml(b, format) {
+    const out = D.outsideSale(b, format);
+    if (out) return outsideLink(out, 'btn btn-solid buy-outside');
+    if (isSoldOut(b, format)) return '';
+    return `
+      <button type="button" class="btn btn-line" data-action="add" data-book="${b.id}" data-format="${format}">Add to cart</button>
+      <button type="button" class="btn btn-solid" data-action="buy-now" data-book="${b.id}" data-format="${format}">Buy now</button>`;
+  }
+
+  /* The short line under the formats. */
+  function formatNote(b, format) {
+    const out = D.outsideSale(b, format);
+    if (out) return `Sold on ${out.label}. Price and delivery are set there.`;
+    if (isSoldOut(b, format)) return 'Out of stock right now';
+    return format === 'ebook' ? `${kindsOf(b)} download` : D.FORMATS[format].note;
+  }
+
+  function priceLine(b, format) {
+    const mrp = b.mrps ? Number(b.mrps[format]) : 0;
+    const price = b.prices[format];
+    if (!(mrp > price)) return '';
+    return `<strong>${money(price)}</strong> <span>MRP <s>${money(mrp)}</s></span> <em>Save ${money(mrp - price)} (${Math.round((100 * (mrp - price)) / mrp)}%)</em>`;
+  }
+
+  const deliverKey = (bookId, format) => `${bookId}|${format}|${state.pincode}`;
+  /* Delivery on a book's page: a pincode, then the day the book arrives. */
+  function deliverBox(b, format) {
+    if (D.outsideSale(b, format)) return '';
+    const answer = (mark, title, note, button = '') => `<div class="dl-answer" role="status"><span class="dl-mark">${icon(mark)}</span><p><strong>${title}</strong><small>${note}</small></p>${button}</div>`;
+    if (format === 'ebook') return answer('download', 'Yours as soon as you pay', 'It goes straight to your library');
+    const key = deliverKey(b.id, format);
+    const found = state.deliver && state.deliver.key === key ? state.deliver : null;
+    if (found && found.serviceable && !found.error && state.deliverEdit !== key) {
+      const day = esc(found.arrivesBy ? dayLabel(asDay(found.arrivesBy)) : dayText(found.days));
+      return answer('truck', `Get it by ${day}`, `Delivering to ${esc([found.city, state.pincode].filter(Boolean).join(' '))}`,
+        '<button type="button" class="link dl-change" data-action="deliver-change" aria-label="Change pincode">Change</button>');
+    }
+    const problem = !found ? '' : found.error ? esc(found.error) : found.serviceable ? '' : 'There are not enough copies to send right now.';
+    return `<form class="dl-pin" data-form="deliver" data-book="${b.id}" data-format="${format}" novalidate>
+        <label for="dl-pin">When will it reach you?</label>
+        <div class="dl-field">${icon('pin')}<input id="dl-pin" name="pincode" inputmode="numeric" maxlength="6" autocomplete="postal-code" placeholder="Enter your pincode" value="${esc(state.pincode)}"${problem ? ' aria-invalid="true" aria-describedby="e-dl-pin"' : ''}>
+          <button type="submit" class="btn btn-solid">Check</button></div>
+        ${problem ? `<p class="dl-problem" id="e-dl-pin" role="alert">${problem}</p>` : ''}</form>`;
+  }
+
   function book(id, format) {
     const b = D.bookById(id);
     if (!b || b.status === 'draft') return notFound();
     const chosen = b.prices[format] ? format : (b.prices.paperback ? 'paperback' : Object.keys(b.prices)[0]);
-    const soldOut = chosen !== 'ebook' && D.totalStock(b, chosen) === 0;
+    const soldOut = isSoldOut(b, chosen);
     const related = D.BOOKS.filter((o) => o.id !== b.id && (o.genre === b.genre || o.author === b.author)).slice(0, 4);
     const details = [['Author', b.author], ['Subject', b.genre], ['Pages', b.pages], ['Published', b.year], ['Language', 'English'], ['Publisher', b.publisher || 'Inked Feather'], ...(b.isbn ? [['ISBN', b.isbn]] : [])];
     const style = root.IFCovers.style(b.id);
     const sample = root.IFSamples?.[b.id];
     const excerpt = sample?.paragraphs?.[0] || b.blurb;
     const feedback = feedbackFor(b);
+    const layout = root.IFCovers.layout ? root.IFCovers.layout(b.id) : null;
     const sizeFormat = ['paperback', 'hardcover'].find((f) => b.prices[f]);
     const slides = [
       `<div class="stage-slide" data-slide-kind="volume"><span class="stage-book">${volume(b)}</span></div>`,
@@ -487,7 +614,7 @@
     const startSlide = chosen === 'ebook' && b.prices.ebook ? slides.length - 1 : 0;
     const html = `<div class="wrap page product">
       <nav class="crumbs" aria-label="Breadcrumb"><a href="#/books">Books</a><span aria-hidden="true">/</span><span>${esc(b.genre)}</span></nav>
-      <div class="stage" style="--stage:${style.stage}">
+      <div class="stage${layout && layout.image ? ' has-backdrop' : ''}" style="${stageVars(style, layout)}">
         <button type="button" class="stage-arrow stage-prev" data-stage-step="-1" aria-label="Previous view">${icon('arrow')}</button>
         <div class="stage-track" role="region" aria-label="Book views">${slides.join('')}</div>
         <button type="button" class="stage-arrow stage-next" data-stage-step="1" aria-label="Next view">${icon('arrow')}</button>
@@ -505,21 +632,20 @@
           <label class="format"><input type="radio" name="format" value="${f}" data-action="format" data-book="${b.id}" ${f === chosen ? 'checked' : ''}>
           <span><span class="format-name">${D.FORMATS[f].label}</span><span class="format-price">${money(b.prices[f])}</span></span></label>`).join('')}
         </fieldset>
-        <p class="format-note">${D.FORMATS[chosen].note}</p>
+        <p class="price-line">${priceLine(b, chosen)}</p>
+        <p class="format-note">${esc(formatNote(b, chosen))}</p>
         <div class="product-purchase-actions">
-          <button type="button" class="btn btn-solid btn-block buy-main" data-action="add" data-book="${b.id}" data-format="${chosen}" ${soldOut ? 'disabled' : ''}>
-            ${soldOut ? 'Out of stock' : `Add to cart ${money(b.prices[chosen])}`}</button>
+          ${buyButton(b, chosen)}
           ${readButton(b, 'btn btn-line btn-block look')}
         </div>
-        ${b.prices.ebook ? ebookInfo(b, chosen === 'ebook') : ''}
+        <div class="deliver">${deliverBox(b, chosen)}</div>
+        ${b.prices.ebook ? ebookInfo(b, chosen === 'ebook' && !D.outsideSale(b, 'ebook')) : ''}
         <h2>About the book</h2><p>${esc(b.blurb)}</p>
         <h2>Details</h2><dl class="details">${details.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
       </div></div>
       ${ratingsPreview(b, feedback)}
       ${related.length ? shelf('Read next', related) : ''}`;
-    const buyBar = soldOut ? '' : `
-      <button type="button" class="btn btn-line" data-action="add" data-book="${b.id}" data-format="${chosen}">Add to cart</button>
-      <button type="button" class="btn btn-solid" data-action="buy-now" data-book="${b.id}" data-format="${chosen}">Buy now</button>`;
+    const buyBar = buyBarHtml(b, chosen);
     const mount = (rootEl) => {
       const track = rootEl.querySelector('.stage-track');
       const dots = [...rootEl.querySelectorAll('.stage-dots button')];
@@ -578,7 +704,7 @@
       <div class="rating-bar-row">
         <span>${rating}<span aria-hidden="true">★</span></span>
         <span class="rating-bar-track" role="meter" aria-valuemin="0" aria-valuemax="${feedback.ratingCount}" aria-valuenow="${count}" aria-label="${rating} star ratings">
-          <span style="--bar-width:${count / feedback.ratingCount * 100}%"></span></span>
+          <span style="--bar-width:${count / (feedback.ratingCount || 1) * 100}%"></span></span>
         <span>${compactCount(count)}</span>
       </div>`).join('');
     const reviewFilters = [['all', 'All'], ...[5, 4, 3, 2, 1].map((rating) => [String(rating), `${rating} ★`])];
@@ -590,15 +716,15 @@
           <a class="review-back" href="#/book/${b.id}" aria-label="Back to ${esc(b.title)}">${icon('arrow')}</a>
           <h1>Ratings &amp; Reviews</h1>
         </header>
-        <section class="rating-overview" aria-label="Ratings summary">
+        <div class="review-side"><section class="rating-overview" aria-label="Ratings summary">
           <div class="rating-overview-score">
-            <strong>${feedback.average.toFixed(1)} <span aria-hidden="true">★</span></strong>
-            <span>${feedback.ratingCount} ratings</span>
-            <span>${feedback.reviewCount} reviews</span>
+            <strong>${feedback.ratingCount ? `${feedback.average.toFixed(1)} <span aria-hidden="true">★</span>` : '–'}</strong>
+            <span>${counted(feedback.ratingCount, 'rating')}</span>
+            <span>${counted(feedback.reviewCount, 'review')}</span>
           </div>
           <div class="rating-distribution" aria-label="Rating breakdown">${distribution}</div>
         </section>
-        ${reviewCta(b)}
+        ${reviewCta(b)}</div>
         <div class="review-controls">
           <div class="review-filters" role="group" aria-label="Filter reviews by rating">
             ${reviewFilters.map(([value, label]) => `<button type="button" class="chip review-filter" data-action="review-filter" data-rating="${value}" aria-pressed="${selectedFilter === value}">${label}</button>`).join('')}
@@ -617,7 +743,7 @@
             <p class="review-results-count" aria-live="polite">Showing ${matchingReviews.length} of ${feedback.reviewCount}</p></div>
           <div class="review-list-full">${matchingReviews.length
             ? matchingReviews.map((review) => reviewCard(review)).join('')
-            : '<p class="reviews-empty">No sample reviews for this rating yet.</p>'}</div>
+            : '<p class="reviews-empty">No reviews for this rating yet.</p>'}</div>
         </section>
       </div>`,
     };
@@ -631,14 +757,12 @@
     return r.warehouse ? `Arrives by ${dayText(r.days)}` : 'Not enough stock for this quantity';
   };
 
-  function totals(lines) {
-    const sub = D.subtotal(lines);
-    const ship = D.shippingFor(lines, state.coupon);
-    const off = D.discountFor(lines, state.coupon);
+  function totals() {
+    const { sub, ship, off, total, code } = amounts();
     return `<dl class="totals"><div><dt>Subtotal</dt><dd>${money(sub)}</dd></div>
-      ${off ? `<div class="is-saving"><dt>${D.OFFER.code}</dt><dd>−${money(off)}</dd></div>` : ''}
+      ${off ? `<div class="is-saving"><dt>${esc(code)}</dt><dd>−${money(off)}</dd></div>` : ''}
       <div><dt>Delivery</dt><dd${ship ? '' : ' class="is-free"'}>${ship ? money(ship) : 'Free'}</dd></div>
-      <div class="totals-due"><dt>Total</dt><dd>${money(sub + ship - off)}</dd></div></dl>`;
+      <div class="totals-due"><dt>Total</dt><dd>${money(total)}</dd></div></dl>`;
   }
 
   /* Every book with free pages, each opening the reader. */
@@ -659,7 +783,7 @@
       return `<button type="button" class="btn btn-small fav-add is-added" data-action="open-cart">${icon('check')}<span>In cart · View</span></button>`;
     }
     if (format !== 'ebook' && D.totalStock(b, format) === 0) {
-      return '<button type="button" class="btn btn-small fav-add" disabled><span>Out of stock</span></button>';
+      return `<button type="button" class="btn btn-small fav-add" data-action="stock-alert" data-book="${b.id}" data-format="${format}"><span>Email me when back</span></button>`;
     }
     return `<button type="button" class="btn btn-small fav-add" data-action="fav-add" data-book="${b.id}" data-format="${format}">${icon('bag')}<span>Add to cart</span></button>`;
   }
@@ -691,6 +815,7 @@
   }
 
   function cartOffer() {
+    if (state.offerUsed) return '';
     const applied = state.coupon === D.OFFER.code;
     return `<button type="button" class="cart-offer" data-action="toggle-offer" aria-pressed="${applied}">${meIcon('ticket')}
       <span class="offer-text"><strong>${applied ? `${D.OFFER.code} applied` : 'Apply promo code'}</strong><small>${applied ? `${D.offerHeadline()} on this order` : `Use ${D.OFFER.code} for ${D.offerHeadline()}`}</small></span>
@@ -725,13 +850,32 @@
       return `<div class="empty"><p>Your cart is empty.</p><a class="btn btn-solid" href="#/books">Browse the books</a></div>`;
     }
     const picked = U.chosen();
-    const due = D.subtotal(picked) + D.shippingFor(picked, state.coupon) - D.discountFor(picked, state.coupon);
-    return `${cartList()}${picked.length ? `${cartOffer()}${totals(picked)}` : '<p class="cart-none">Tick the books you want to buy now.</p>'}
+    const due = amounts().total;
+    return `${cartList()}${picked.length ? `${cartOffer()}${totals()}` : '<p class="cart-none">Tick the books you want to buy now.</p>'}
     <div class="cart-bar"><div class="cart-bar-total"><small>Total</small><strong>${money(due)}</strong></div>${picked.length ? `<a class="btn btn-solid btn-block" href="#/checkout">Checkout${picked.length === state.cart.length ? '' : ` (${picked.length})`}</a>` : '<button type="button" class="btn btn-solid btn-block" disabled>Checkout</button>'}</div>`;
   }
 
   const field = (name, label, attrs = '') => `<div class="field"><label for="f-${name}">${label}</label>
     <input id="f-${name}" name="${name}" ${attrs} aria-describedby="e-${name}"><p class="field-error" id="e-${name}" hidden></p></div>`;
+
+  /* The names India Post uses, which the server checks the pincode against. */
+  const STATES = ['Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chandigarh', 'Chhattisgarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jammu and Kashmir', 'Jharkhand', 'Karnataka', 'Kerala', 'Ladakh', 'Lakshadweep', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Puducherry', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal'];
+  /* The site's own menu, over a real select that holds the value, so the browser can still fill in a saved address. */
+  const stateField = (value) => `<div class="field"><label for="f-state" id="l-state">State</label>
+    <div class="dropdown dd-field dd-select">
+      <select name="state" autocomplete="address-level1" tabindex="-1" aria-hidden="true"><option value="">Choose your state</option>${STATES.map((name) => `<option${name === value ? ' selected' : ''}>${name}</option>`).join('')}</select>
+      <button type="button" class="dropdown-button" id="f-state" data-action="dropdown" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="l-state f-state" aria-describedby="e-state"><span>${STATES.includes(value) ? value : 'Choose your state'}</span></button>
+      <div class="dropdown-menu" role="listbox" aria-labelledby="l-state" hidden>${STATES.map((name) => `
+        <button type="button" class="dropdown-option" role="option" tabindex="-1" data-action="pick-field" data-value="${name}" aria-selected="${name === value}">${name}</button>`).join('')}</div></div><p class="field-error" id="e-state" hidden></p></div>`;
+  /* The same fields at checkout and in the profile. The pincode comes before the city and state, which it fills in. */
+  const addressFields = (a, pinAttrs) => `${field('address', 'Address line 1', `autocomplete="address-line1" placeholder="House number and street"${valueAttr(a.line1)}`)}
+      ${field('address2', 'Address line 2', `autocomplete="address-line2" placeholder="Apartment, suite, etc. (optional)"${valueAttr(a.line2)}`)}
+      ${field('landmark', 'Landmark', `autocomplete="off" maxlength="120" placeholder="Near a school, temple, shop (optional)"${valueAttr(a.landmark)}`)}
+      <div class="field-row">
+        ${field('pincode', 'Pincode', `inputmode="numeric" maxlength="6" autocomplete="postal-code" placeholder="Pincode" ${pinAttrs}`)}
+        ${field('city', 'City', `autocomplete="address-level2" placeholder="City"${valueAttr(a.city)}`)}
+      </div>
+      ${stateField(a.state)}`;
 
   function summaryHtml() {
     return `<ul class="mini">${state.cart.map((l, i) => {
@@ -747,7 +891,7 @@
       </li>`;
     }).join('')}</ul>
       <div class="coupon-row"><input id="coupon-code" name="coupon" autocomplete="off" placeholder="Discount code" value="${esc(state.coupon)}"><button type="button" class="btn btn-solid btn-small" data-action="apply-coupon">Apply</button></div>
-      ${totals(U.chosen())}`;
+      ${totals()}`;
   }
 
   /* At checkout, a signed-in buyer starts from their saved details. */
@@ -761,8 +905,8 @@
 
   /* Phone checkout, step 1: where it goes, when it arrives, and what it costs. */
   function addressBox(v, physical) {
-    const place = [v.address, v.address2, [v.city, v.pincode].filter(Boolean).join(' ')].filter(Boolean).map(esc).join(', ');
-    const complete = v.name && v.phone && (!physical || (v.address && v.city && v.pincode));
+    const place = [v.address, v.address2, v.landmark, [v.city, v.pincode].filter(Boolean).join(' '), v.state].filter(Boolean).map(esc).join(', ');
+    const complete = v.name && v.phone && (!physical || (v.address && v.city && v.state && v.pincode));
     if (!complete) return `<p class="ck-empty">${physical ? 'Add your delivery address and mobile number.' : 'Add your name, email and mobile number.'}</p>`;
     return `<p class="ck-name">${esc(v.name)}</p>${physical ? `<p class="ck-place">${place}</p>` : ''}
       <p class="ck-contact"><span>Mobile</span>${esc(v.phone)}</p>${v.email ? `<p class="ck-contact"><span>Email</span>${esc(v.email)}</p>` : ''}`;
@@ -783,23 +927,19 @@
       }
       return `<li><span class="ck-thumb">${cover(b)}</span><span><b>${esc(b.title)}</b><span class="ck-note">${note}</span></span></li>`;
     }).join('');
-    const sub = D.subtotal(picked);
-    const ship = D.shippingFor(picked, state.coupon);
-    const off = D.discountFor(picked, state.coupon);
+    const { sub, ship, off, total, code } = amounts();
     const count = picked.reduce((n, l) => n + l.qty, 0);
     return `<h2 class="ck-title">Delivery timelines</h2><ul class="ck-times">${rows}</ul>
       <h2 class="ck-title">Price details</h2>
       <dl class="ck-price"><div><dt>Items (${count})</dt><dd>${money(sub)}</dd></div>
-        ${off ? `<div class="is-off"><dt>${D.OFFER.code}</dt><dd>−${money(off)}</dd></div>` : ''}
+        ${off ? `<div class="is-off"><dt>${esc(code)}</dt><dd>−${money(off)}</dd></div>` : ''}
         <div><dt>Delivery</dt><dd${ship ? '' : ' class="is-free"'}>${ship ? money(ship) : 'Free'}</dd></div>
-        <div class="ck-total"><dt>Total amount</dt><dd>${money(sub + ship - off)}</dd></div></dl>`;
+        <div class="ck-total"><dt>Total amount</dt><dd>${money(total)}</dd></div></dl>`;
   }
 
   /* The order summary beside the bag: delivery and returns notes, a promo code line, the amounts, then Checkout. */
   function bagSummary(picked) {
-    const sub = D.subtotal(picked);
-    const ship = D.shippingFor(picked, state.coupon);
-    const off = D.discountFor(picked, state.coupon);
+    const { sub, ship, off, total } = amounts();
     const physical = picked.some((l) => l.format !== 'ebook');
     const left = D.FREE_SHIPPING_FROM - sub;
     const applied = Boolean(state.coupon) && off > 0;
@@ -811,39 +951,42 @@
       ${applied
         ? `<p class="promo-on"><strong>${esc(state.coupon)}</strong> applied <button type="button" class="link" data-action="bag-coupon-remove">Remove</button></p>`
         : `<div class="promo-row"><input id="bag-coupon" autocomplete="off" placeholder="Enter your code" value="${esc(state.coupon)}" aria-label="Promo code"><button type="button" class="btn btn-small" data-action="bag-coupon">Apply</button></div>
-           <button type="button" class="link promo-hint" data-action="toggle-offer">Use ${D.OFFER.code} for ${D.offerHeadline()}</button>`}
+           ${state.offerUsed ? '' : `<button type="button" class="link promo-hint" data-action="toggle-offer">Use ${D.OFFER.code} for ${D.offerHeadline()}</button>`}`}
     </details>`;
     return `${shipNote}${promo}
       <dl class="sum-rows"><div><dt>Subtotal</dt><dd>${money(sub)}</dd></div>
         ${off ? `<div class="is-saving"><dt>Your savings</dt><dd>−${money(off)}</dd></div>` : ''}
         <div><dt>Shipping costs</dt><dd${ship ? '' : ' class="is-free"'}>${ship ? money(ship) : 'Free'}</dd></div></dl>
-      <div class="sum-total"><span>Order total <small>Prices include GST</small></span><strong>${money(sub + ship - off)}</strong></div>
+      <div class="sum-total"><span>Order total <small>Prices include GST</small></span><strong>${money(total)}</strong></div>
       <a class="btn btn-solid btn-block bag-buy" href="#/checkout">Checkout${picked.length === state.cart.length ? '' : ` (${picked.length})`}</a>`;
   }
 
-  /* The bag as a whole page on desktop and tablet: the books on the left, a summary with the checkout button on the right. */
+  /* The bag as a whole page. Desktop and tablet: the books on the left, a summary with the checkout button on the right.
+     A phone that opens this address sees the same cart as from the bag icon. */
   function cartPage() {
     if (!state.cart.length) {
-      return { title: 'Bag', tab: 'orders', html: `<div class="wrap page narrow"><h1>Bag</h1><div class="empty"><p>Your bag is empty.</p><a class="btn btn-solid" href="#/books">Browse the books</a></div></div>` };
+      return { title: 'Cart', tab: 'orders', html: `<div class="wrap page narrow"><h1>Your cart</h1><div class="empty"><p>Your cart is empty.</p><a class="btn btn-solid" href="#/books">Browse the books</a></div></div>` };
     }
     const picked = U.chosen();
     const summary = picked.length ? bagSummary(picked) : '<p class="cart-none">Tick the books you want to buy now.</p><button type="button" class="btn btn-solid btn-block bag-buy" disabled>Checkout</button>';
-    return { title: 'Bag', tab: 'orders', html: `<div class="wrap page bag-page">
+    return { title: 'Cart', tab: 'orders', html: `<div class="wrap page bag-page">${pageBar('Your cart', '#/books')}
+      <div class="bag-phone is-full">${cartLines()}</div>
       <div class="bag-main"><h1 class="bag-title">My shopping cart <span>(${state.cart.reduce((n, l) => n + l.qty, 0)})</span></h1>${cartList({ showDeal: false })}</div>
       <aside class="bag-summary" aria-label="Order summary">${summary}</aside></div>` };
   }
 
   /* Phone checkout progress: a bag, a map pin and a rupee sign on the line. */
   const stepMarks = () => [
-    ['Bag', '<svg viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/></svg>'],
+    ['Cart', '<svg viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/></svg>'],
     ['Address', '<svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.2"/></svg>'],
     ['Payment', '<svg viewBox="0 0 24 24"><path d="M7 5h10M7 9h10M7 5h3a4 4 0 0 1 0 8H7l7 7"/></svg>'],
   ].map(([label, icon]) => `<li><i aria-hidden="true">${icon}</i><span>${label}</span></li>`).join('');
 
   /* Phone checkout, step 2: the offer, above the ways to pay. */
   function payOffer() {
+    if (state.offerUsed) return '';
     const picked = U.chosen();
-    const saving = D.discountFor(picked, state.coupon);
+    const saving = amounts().off;
     const problem = D.offerProblem(picked, D.OFFER.code);
     const [title, note, label] = saving
       ? [`${esc(state.coupon)} applied`, `You save ${money(saving)} on this order.`, 'Remove']
@@ -856,10 +999,8 @@
   function payBar() {
     const picked = U.chosen();
     const count = picked.reduce((n, l) => n + l.qty, 0);
-    const ship = D.shippingFor(picked, state.coupon);
-    const off = D.discountFor(picked, state.coupon);
-    const sub = D.subtotal(picked);
-    return `<summary><span>Price details (${count} ${count === 1 ? 'item' : 'items'})</span><span class="pay-total">Total amount: <b>${money(sub + ship - off)}</b></span></summary>
+    const { sub, ship, off, total } = amounts();
+    return `<summary><span>Price details (${count} ${count === 1 ? 'item' : 'items'})</span><span class="pay-total">Total amount: <b>${money(total)}</b></span></summary>
       <dl><div><dt>Items</dt><dd>${money(sub)}</dd></div>${off ? `<div class="is-off"><dt>Offer</dt><dd>−${money(off)}</dd></div>` : ''}
       <div><dt>Delivery</dt><dd${ship ? '' : ' class="is-free"'}>${ship ? money(ship) : 'Free'}</dd></div></dl>`;
   }
@@ -869,6 +1010,8 @@
       return { title: 'Checkout', tab: 'orders', html: `<div class="wrap page narrow"><h1>Checkout</h1>${cartLines()}</div>` };
     }
     const physical = U.chosen().some((l) => l.format !== 'ebook');
+    /* Online payment is offered only when there is a gateway to take it. */
+    const ways = [...(state.gateway === null ? [] : [['UPI', 'UPI'], ['Card', 'Card']]), ...(physical ? [['COD', 'Cash on delivery']] : [])];
     const { profile, addresses, address } = savedDetails();
     const lede = profile
       ? `Signed in as ${esc(signedInAs())}. Check your details below.`
@@ -876,11 +1019,12 @@
     const picker = physical && addresses.length > 1 ? `<div class="address-pick" role="group" aria-label="Deliver to">${addresses.map((a) => `
               <button type="button" class="address-choice" data-action="use-address" data-id="${a.id}" aria-pressed="${a === address}"><strong>${esc(a.city)} ${esc(a.pincode)}</strong><span>${esc(a.line1)}</span></button>`).join('')}</div>` : '';
     const at = address || {};
-    const who = profile || {};
-    const draft = { name: who.name, email: who.email, phone: who.phone, address: at.line1, address2: at.line2, city: at.city, pincode: at.pincode };
-    const ready = Boolean(draft.name && draft.phone && (!physical || (draft.address && draft.city && draft.pincode)));
+    const typed = state.typedContact;
+    const who = { name: profile?.name, email: profile?.email || typed.email, phone: profile?.phone || typed.phone };
+    const draft = { name: who.name, email: who.email, phone: who.phone, address: at.line1, address2: at.line2, landmark: at.landmark, city: at.city, state: at.state, pincode: at.pincode };
+    const ready = Boolean(draft.name && draft.phone && (!physical || (draft.address && draft.city && draft.state && draft.pincode)));
     const picked = U.chosen();
-    const due = D.subtotal(picked) + D.shippingFor(picked, state.coupon) - D.discountFor(picked, state.coupon);
+    const due = amounts().total;
     const html = `<div class="wrap page checkout">
       <nav class="checkout-nav" aria-label="Checkout navigation">
         <button type="button" class="checkout-back" data-action="go-back" aria-label="Go back">${icon('arrow')}<span>Back</span></button>
@@ -897,7 +1041,7 @@
             <h2 class="pay-group">Coupons and offers</h2>
             <div class="pay-offer">${payOffer()}</div>
           </div>
-          <p class="checkout-eyebrow">Introduction</p>
+          <p class="checkout-eyebrow">Contact and delivery</p>
           <p class="checkout-lede">${lede}</p>
           <section class="ck-addr" aria-label="${physical ? 'Delivery address' : 'Your details'}">
             <header><h2>${physical ? 'Deliver to' : 'Send to'}</h2><button type="button" class="ck-change" data-action="ck-edit" aria-label="${ready ? 'Change' : 'Add'} ${physical ? 'delivery address' : 'your details'}">${U.editGlyph(!ready)}</button></header>
@@ -910,12 +1054,7 @@
             ${field('phone', 'Mobile number', `type="tel" inputmode="numeric" autocomplete="tel" placeholder="98765 43210"${valueAttr(who.phone)}`)}
             ${physical ? `
               ${picker}
-              ${field('address', 'Address line 1', `autocomplete="address-line1" placeholder="House number and street"${valueAttr(at.line1)}`)}
-              ${field('address2', 'Address line 2', `autocomplete="address-line2" placeholder="Apartment, suite, etc. (optional)"${valueAttr(at.line2)}`)}
-              <div class="field-row">
-                ${field('city', 'City', `autocomplete="address-level2" placeholder="City"${valueAttr(at.city)}`)}
-                ${field('pincode', 'Pincode', `inputmode="numeric" maxlength="6" autocomplete="postal-code" data-action="checkout-pin" value="${esc(state.pincode)}" placeholder="Pincode"`)}
-              </div>` : ''}
+              ${addressFields(at, `data-action="checkout-pin" value="${esc(state.pincode)}"`)}` : ''}
             <button type="button" class="btn btn-solid ck-done" data-action="ck-done">Save details</button>
             </div>
             <div class="ck-extra">${checkoutExtras()}</div>
@@ -923,15 +1062,16 @@
               <legend>Payment</legend>
               <p class="pay-note"><span class="only-wide">Choose how to pay. You enter the details on the next step.</span><span class="only-phone">Choose how to pay. You enter details next.</span></p>
               <p class="pay-group">Recommended payment option</p>
-              ${[['UPI', 'UPI'], ['Card', 'Card'], ...(physical ? [['COD', 'Cash on delivery']] : [])].map(([value, label], i) => `
+              ${ways.map(([value, label], i) => `
                 <div class="pay-item"><label><input type="radio" name="payment" value="${value}" ${i === 0 ? 'checked' : ''}>
                   <span class="pay-mark">${value === 'UPI' ? '<img src="assets/pay/upi.svg" alt="UPI">' : value === 'Card' ? '<img src="assets/pay/visa.svg" alt="Visa">' : '<span class="cod-mark" aria-label="Cash on delivery">₹</span>'}</span><span>${label}</span></label>
-                  <button type="submit" class="btn btn-solid pay-now">${value === 'COD' ? 'Place order' : 'Pay now'}</button></div>${i === 0 ? '<p class="pay-group">Other payment options</p>' : ''}`).join('')}
+                  <button type="submit" class="btn btn-solid pay-now">${value === 'COD' ? 'Place order' : 'Pay now'}</button></div>${i === 0 && ways.length > 1 ? '<p class="pay-group">Other payment options</p>' : ''}`).join('') || '<p class="pay-note">Online payment is not open yet, so e-books cannot be bought just now.</p>'}
               <p class="field-error" id="e-payment" hidden></p>
             </fieldset>
             ${profile ? '<label class="check"><input type="checkbox" name="remember" checked> Save these details to my profile</label>' : ''}
           </div>
-          <p class="hint"><span class="only-wide">Demo checkout: no real payment is taken and nothing is sent.</span><span class="only-phone">Demo checkout: no real payment is taken.</span></p>
+          ${onServer() ? (state.gateway === 'test' ? '<p class="hint">Test shop: no real payment is taken.</p>' : '')
+            : '<p class="hint"><span class="only-wide">Demo checkout: no real payment is taken and nothing is sent.</span><span class="only-phone">Demo checkout: no real payment is taken.</span></p>'}
           <div class="ck-bar"><details class="pay-bar">${payBar()}</details><div class="ck-bar-total"><small>Total</small><strong>${money(due)}</strong></div>
             <button type="button" class="btn btn-solid ck-continue" data-action="ck-continue">Continue</button>
             <button type="submit" class="btn btn-solid btn-block checkout-submit">Place order</button></div>
@@ -944,11 +1084,16 @@
 
   const STATUS = {
     pending_payment: 'Awaiting payment', confirmed: 'Confirmed, pay on delivery', paid: 'Paid', packed: 'Packed',
-    shipped: 'On the way', delivered: 'Delivered', cancelled: 'Cancelled',
+    shipped: 'On the way', delivered: 'Delivered', cancelled: 'Cancelled', rto: 'Came back to us',
   };
-  const when = (iso) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const INDIA = { timeZone: 'Asia/Kolkata' };
+  const when = (iso) => new Date(iso).toLocaleString('en-IN', { ...INDIA, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
-  /* Phone sign-in: one box, then the code. The demo code is shown only because this is a mock. */
+  /* How people can sign in: by email always, and by mobile number when the shop can send texts. The design files show the number. */
+  const signInModes = () => (!onServer() ? ['phone'] : state.sms ? ['phone', 'email'] : ['email']);
+  const signInWith = () => ({ phone: 'your mobile number', email: 'your email', 'phone,email': 'your mobile number or email' })[signInModes().join()];
+
+  /* Sign-in: one box, then the code. The demo code is shown only on the mock. */
   function signInHtml({ step = 'phone', mode = 'phone', phone = '', email = '', error = '', demoCode = '', resendIn = 30, guest = false } = {}) {
     if (step === 'code') {
       const sentTo = mode === 'email' ? esc(email) : `+91 ${esc(phone)}`;
@@ -958,7 +1103,7 @@
         : '<svg viewBox="0 0 24 24"><path fill="#fff" d="M5.5 3.5h13A3.5 3.5 0 0 1 22 7v7a3.5 3.5 0 0 1-3.5 3.5h-6.1l-4.2 3.5a.7.7 0 0 1-1.15-.54V17.5H5.5A3.5 3.5 0 0 1 2 14V7a3.5 3.5 0 0 1 3.5-3.5z"/></svg>';
       return `<form data-form="signin-code" novalidate class="signin signin-code">
         <span class="otp-seal" aria-hidden="true">${seal}</span>
-        <p class="sheet-lede">We sent a 6-digit code to <strong>${sentTo}</strong>. It is filled in for you when it arrives, or type it below.</p>
+        <p class="sheet-lede">We sent a 6-digit code to <strong>${sentTo}</strong>. ${mode === 'email' ? 'Type it below.' : 'It is filled in for you when it arrives, or type it below.'}</p>
         <div class="field otp-field">
           <div class="otp" data-otp>
             <div class="otp-cells" aria-hidden="true">${'<span class="otp-cell"></span>'.repeat(6)}</div>
@@ -971,16 +1116,23 @@
           <button type="button" class="btn btn-small resend-go" data-action="resend-code" hidden>${meIcon('refresh')}<span>Resend code</span></button>
           <span class="sr-only" role="status" data-resend-status></span>
         </div>
-        <p class="demo-note">Demo only: use <strong>${esc(demoCode)}</strong>. A real site ${mode === 'email' ? 'emails' : 'texts'} the code.</p>
+        ${demoCode ? `<p class="demo-note">Demo only: use <strong>${esc(demoCode)}</strong>. A real site ${mode === 'email' ? 'emails' : 'texts'} the code.</p>`
+          : state.gateway === 'test' ? '<p class="demo-note">Test shop: nothing is really sent. Read the code in the <a href="/dev/mail" target="_blank" rel="noopener">test inbox</a>.</p>' : ''}
         <button type="submit" class="btn btn-solid btn-block">Verify and sign in</button>
         <button type="button" class="link signin-back" data-action="open-signin" data-mode="${mode}">${mode === 'email' ? 'Use a different email' : 'Use a different number'}</button></form>`;
     }
-    const fields = `<div class="field" data-signin-field="phone"><label for="si-phone">Mobile number</label><div class="phone-box"><span class="phone-prefix" aria-hidden="true">+91</span><input id="si-phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="98765 43210" value="${esc(phone)}" aria-describedby="e-si-phone"></div>
-          <p class="field-error" id="e-si-phone" role="alert" ${error ? '' : 'hidden'}>${esc(error)}</p></div>`;
-    return `<form data-form="signin-phone" data-mode="phone" novalidate class="signin signin-start">
+    const modes = signInModes();
+    const now = modes.includes(mode) ? mode : modes[0];
+    const problem = (id) => `<p class="field-error" id="${id}" role="alert" ${error ? '' : 'hidden'}>${esc(error)}</p>`;
+    const boxes = { phone: `<div class="field" data-signin-field="phone" ${now === 'phone' ? '' : 'hidden'}><label for="si-phone">Mobile number</label><div class="phone-box"><span class="phone-prefix" aria-hidden="true">+91</span><input id="si-phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="98765 43210" value="${esc(phone)}" aria-describedby="e-si-phone"></div>
+          ${problem('e-si-phone')}</div>`,
+    email: `<div class="field" data-signin-field="email" ${now === 'email' ? '' : 'hidden'}><label for="si-email">Email</label><input id="si-email" name="email" type="email" autocomplete="email" placeholder="name@example.com" value="${esc(email)}" aria-describedby="e-si-email">
+          ${problem('e-si-email')}</div>` };
+    const tabs = modes.length > 1 ? `<div class="signin-tabs" role="tablist" aria-label="Sign in with">${[['phone', 'Mobile'], ['email', 'Email']].map(([key, label]) => `<button type="button" role="tab" class="signin-tab" data-action="signin-mode" data-mode="${key}" aria-selected="${now === key}">${label}</button>`).join('')}</div>` : '';
+    return `<form data-form="signin-phone" data-mode="${now}" novalidate class="signin signin-start">
       <div class="si-brand"><img src="assets/wordmark.webp?v=2" alt="Inked Feather Publication" width="760" height="196"></div><div class="si-card">
-      <p class="sheet-lede">Enter your mobile number and we will send you a code. No password needed.</p>
-      ${fields}
+      <p class="sheet-lede">Enter ${signInWith()} and we will send you a code. No password needed.</p>
+      ${tabs}${modes.map((key) => boxes[key]).join('')}
       <button type="submit" class="btn btn-solid btn-block">Send code</button>
       <p class="signin-terms"><span class="only-wide">By continuing you agree to our </span><span class="only-phone">You agree to our </span><a href="#/info/terms">Terms</a> and <a href="#/info/privacy">Privacy policy</a>.</p>
       ${guest ? '<button type="button" class="link signin-guest" data-action="continue-guest">Continue as guest</button>' : ''}</div></form>`;
@@ -988,6 +1140,14 @@
 
   /* Stands in for the payment gateway's own window. A real gateway collects these details itself. */
   function paymentHtml(placed, { error = '', method = placed.payment.method } = {}) {
+    if (onServer()) {
+      return `<form data-form="gateway" data-order="${esc(placed.orderId)}" novalidate class="gateway">
+      <p class="gateway-amount"><span>Order ${esc(placed.orderId)}</span><strong>${money(placed.payment.amount)}</strong></p>
+      ${error ? `<p class="gateway-error" role="alert">${esc(error)}</p>` : ''}
+      <p class="demo-note">Test payment. This stands in for the payment company’s own page. No money is taken and no card or UPI details are asked for.</p>
+      <button type="submit" class="btn btn-solid btn-block gateway-pay">Pay ${money(placed.payment.amount)}</button>
+      <button type="button" class="btn btn-line btn-block" data-action="pay-fail" data-order="${esc(placed.orderId)}">Make this payment fail</button></form>`;
+    }
     const upi = method === 'UPI';
     return `<form data-form="gateway" data-order="${placed.orderId}" novalidate class="gateway">
       <p class="gateway-amount"><span>Order ${placed.orderId}</span><strong>${money(placed.payment.amount)}</strong></p>
@@ -1017,13 +1177,14 @@
         <button type="button" class="btn btn-block account-login" data-action="open-signin" data-then="">Login</button>`;
     return `<a class="account-item" href="#/account">${icon('user')}<span>Your account</span></a>
       <a class="account-item" href="#/orders">${icon('box')}<span>Your orders</span></a>
+      <a class="account-item" href="#/updates">${meIcon('bell')}<span>Updates</span>${newUpdates().length ? `<b class="new-count">${newUpdates().length}<span class="sr-only"> new</span></b>` : ''}</a>
       <div class="account-foot">${foot}</div>`;
   }
 
   /* Asked before anyone is signed out, wherever the Sign out button is. */
   function signOutConfirm() {
     return `<div class="confirm">
-      <p class="sheet-lede">You will need your mobile number and a new code to sign in again. Your orders and saved details are kept.</p>
+      <p class="sheet-lede">You will need ${signInWith()} and a new code to sign in again. Your orders and saved details are kept.</p>
       <div class="confirm-actions">
         <button type="button" class="btn btn-solid" data-action="close-sheet">Stay signed in</button>
         <button type="button" class="btn btn-signout" data-action="confirm-sign-out">Yes, sign out</button>
@@ -1032,6 +1193,7 @@
 
   /* Line icons used only by the phone profile screen. */
   const ME_ICONS = {
+    bell: '<path d="M6 9.5a6 6 0 0 1 12 0c0 4.6 2 6 2 6H4s2-1.4 2-6z"/><path d="M10 19a2.2 2.2 0 0 0 4 0"/>',
     help: '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><path d="M4 14a2 2 0 0 1 2-2h1v7H6a2 2 0 0 1-2-2zM20 14a2 2 0 0 0-2-2h-1v7h1a2 2 0 0 0 2-2z"/><path d="M17 19c0 1.5-2 2-5 2"/>',
     details: '<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>',
     ticket: '<path d="M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="m9.5 14.5 5-5M9.5 9.5h.01M14.5 14.5h.01"/>',
@@ -1088,19 +1250,20 @@
       </div>
       <div class="me-card">
         ${meRow('#/orders', icon('box'), 'My orders', placed ? `${placed} placed` : '')}
+        ${meRow('#/updates', meIcon('bell'), 'Updates', newUpdates().length ? `${newUpdates().length} new` : 'News about your orders')}
         ${meRow('#/library', icon('books'), 'My library', (state.library || []).length ? `${state.library.length} ${state.library.length === 1 ? 'e-book' : 'e-books'}` : 'Your e-books')}
         <button type="button" class="me-row" data-action="open-favourites">${icon('heart')}<span>Saved books${saved ? `<small>${saved} saved</small>` : ''}</span><i class="me-chevron" aria-hidden="true"></i></button>
         ${meRow('#/info/shipping', icon('truck'), 'Delivery and returns')}
       </div>
       <div class="me-card me-offers">
         <p class="me-title">${meIcon('ticket')}<span>Offers for you</span></p>
-        <button type="button" class="me-chip" data-action="take-offer">${D.offerLine()}<i class="me-chevron" aria-hidden="true"></i></button>
+        ${state.offerUsed ? '' : `<button type="button" class="me-chip" data-action="take-offer">${D.offerLine()}<i class="me-chevron" aria-hidden="true"></i></button>`}
         <a class="me-chip" href="#/info/shipping">Free delivery over ${money(D.FREE_SHIPPING_FROM)}<i class="me-chevron" aria-hidden="true"></i></a>
       </div>
-      <div class="me-banner">
+      ${state.offerUsed ? '' : `<div class="me-banner">
         <p><strong>${D.offerHeadline()}</strong><span>${D.OFFER.scope}</span></p>
         <button type="button" data-action="take-offer">Shop now</button>
-      </div>
+      </div>`}
       <div class="me-card">
         ${meRow('#/info/faqs', icon('headset'), 'Help centre')}
         ${meAction('open-feedback', icon('chat'), 'Share your feedback')}
@@ -1128,7 +1291,7 @@
         </ul>
         <button type="button" class="link welcome-feedback" data-action="open-feedback">${icon('chat')}<span>Share your feedback</span></button>
       </section>`;
-    return { title: 'Account', tab: 'account', html: `<div class="wrap page narrow${phone ? '' : ' page-welcome'}"><h1>Account</h1>${body}</div>` };
+    return { title: 'Account', tab: 'account', html: `<div class="wrap page narrow ${phone ? 'fills' : 'page-welcome'}"><h1>Account</h1>${body}</div>` };
   }
 
   /* Profile: who you are, and where your books go. The verified number or email cannot be changed here. */
@@ -1136,12 +1299,7 @@
     const a = address || {};
     return `<form data-form="address" data-id="${a.id || ''}" novalidate class="profile-form">
       <h3>${address ? 'Edit address' : 'New address'}</h3>
-      ${field('address', 'Address line 1', `autocomplete="address-line1" placeholder="House number and street"${valueAttr(a.line1)}`)}
-      ${field('address2', 'Address line 2', `autocomplete="address-line2" placeholder="Apartment, suite, etc. (optional)"${valueAttr(a.line2)}`)}
-      <div class="field-row">
-        ${field('city', 'City', `autocomplete="address-level2" placeholder="City"${valueAttr(a.city)}`)}
-        ${field('pincode', 'Pincode', `inputmode="numeric" maxlength="6" autocomplete="postal-code" placeholder="Pincode"${valueAttr(a.pincode)}`)}
-      </div>
+      ${addressFields(a, valueAttr(a.pincode))}
       <label class="check"><input type="checkbox" name="isDefault" ${a.isDefault ? 'checked' : ''}> Use as my default address</label>
       <div class="profile-actions"><button type="submit" class="btn btn-solid">Save address</button>
         <button type="button" class="btn btn-line" data-action="cancel-address">Cancel</button></div></form>`;
@@ -1150,7 +1308,7 @@
   function addressBook({ addresses }) {
     const editing = state.editingAddress;
     const cards = addresses.map((a) => (editing === a.id ? `<li>${addressForm(a)}</li>` : `<li class="address-card" data-id="${a.id}">
-        <address>${esc(a.line1)}<br>${a.line2 ? `${esc(a.line2)}<br>` : ''}${esc(a.city)} ${esc(a.pincode)}</address>
+        <address>${esc(a.line1)}<br>${a.line2 ? `${esc(a.line2)}<br>` : ''}${a.landmark ? `${esc(a.landmark)}<br>` : ''}${esc(a.city)} ${esc(a.pincode)}${a.state ? `<br>${esc(a.state)}` : ''}</address>
         ${a.isDefault ? '<span class="address-default">Default</span>' : ''}
         <div class="address-links">
           <button type="button" class="link" data-action="edit-address" data-id="${a.id}">${meIcon('edit')}<span>Edit</span></button>
@@ -1169,7 +1327,7 @@
     const me = state.profile;
     if (!who || !me) {
       return { title: 'Your profile', tab: 'account', html: `<div class="wrap page narrow">${pageBar('Your profile')}<h1 class="pg-h1">Your profile</h1>
-        <div class="signin-card"><p>Sign in with your mobile number to see your details and saved addresses.</p>
+        <div class="signin-card"><p>Sign in with ${signInWith()} to see your details and saved addresses.</p>
           <button type="button" class="btn btn-solid" data-action="open-signin" data-then="profile">Sign in</button></div></div>` };
     }
     const byPhone = me.identity === 'phone';
@@ -1178,7 +1336,7 @@
     const other = byPhone
       ? field('email', 'Email (optional)', `type="email" autocomplete="email" placeholder="name@example.com"${valueAttr(me.email)}`)
       : field('phone', 'Mobile number (optional)', `type="tel" inputmode="numeric" autocomplete="tel" placeholder="98765 43210"${valueAttr(me.phone)}`);
-    return { title: 'Your profile', tab: 'account', html: `<div class="wrap page narrow">${pageBar('Your profile')}<a class="profile-back" href="#/account">${icon('arrow')}<span>Account</span></a><h1 class="pg-h1">Your profile</h1>
+    return { title: 'Your profile', tab: 'account', html: `<div class="wrap page narrow fills profile-page">${pageBar('Your profile')}<a class="profile-back" href="#/account">${icon('arrow')}<span>Account</span></a><h1 class="pg-h1">Your profile</h1>
       <section class="profile-card" aria-labelledby="details-title"><h2 id="details-title">Personal details</h2>
         <form data-form="profile" novalidate class="profile-form">
           ${field('name', 'Full name', `autocomplete="name" placeholder="Full name"${valueAttr(me.name)}`)}
@@ -1190,23 +1348,31 @@
   }
 
   /* ---- Returns: what a customer can send back, and how a request is going ---- */
-  const RETURN_STATUS = { requested: 'Return requested', approved: 'Return approved', received: 'Book received', refunded: 'Refunded' };
+  const RETURN_STATUS = { requested: 'Return requested', approved: 'Return approved', received: 'Book received', refunded: 'Refunded', rejected: 'Return not accepted', closed: 'Return closed' };
   const returnData = () => state.returns || { eligible: [], requests: [] };
   const returnsOf = (orderId) => returnData().requests.filter((r) => r.orderId === orderId);
   const returnableOf = (orderId) => returnData().eligible.filter((e) => e.orderId === orderId);
-  const refundNote = (r) => (r.refund.to === 'upi_or_bank' ? 'Refund to your UPI ID or bank account. We will ask you for it.' : 'Refund to your original payment method.');
+  const refundNote = (r) => {
+    const cash = r.refund.to === 'upi_or_bank';
+    const where = cash ? esc(r.refund.where || 'UPI ID or bank account') : 'original payment method';
+    if (r.status === 'refunded') return `Sent to your ${where}.`;
+    return `Refund to your ${where}.${cash && !r.refund.where ? ' We will ask you for it.' : ''}`;
+  };
 
   function returnCard(r) {
-    const b = D.bookById(r.bookId);
+    const b = lineBook(r);
     const at = (status) => (r.events.find((e) => e.status === status) || {}).at;
-    const steps = [
+    const steps = (r.status === 'rejected' ? [
+      ['requested', 'Return requested', ''],
+      ['rejected', 'Not accepted', esc(r.rejectedReason || ''), true],
+    ] : [
       ['requested', 'Return requested', ''],
       ['approved', 'Approved', 'A pickup is arranged'],
       ['received', 'Book received', 'Checked at the warehouse'],
       ['refunded', `Refunded ${money(r.refund.amount)}`, ''],
-    ].map(([key, label, note]) => `<li class="${at(key) ? 'done' : ''}"><strong>${label}</strong>${note ? `<span>${note}</span>` : ''}${at(key) ? `<span>${when(at(key))}</span>` : ''}</li>`).join('');
+    ]).map(([key, label, note, bad]) => [label, at(key), note, bad]);
     return `<article class="parcel return-card"><h2>Return ${r.id}</h2>
-      <p class="line-sub">${esc(b.title)} · ${esc(r.reasonLabel)}</p><ol class="timeline">${steps}</ol><p class="hint">${refundNote(r)}</p></article>`;
+      <p class="line-sub">${esc(b.title)} · ${esc(r.reasonLabel)}</p>${stepList(steps)}${r.status === 'rejected' ? '' : `<p class="hint">${refundNote(r)}</p>`}</article>`;
   }
 
   function returnsSection(order) {
@@ -1214,45 +1380,69 @@
     const eligible = returnableOf(order.id);
     if (!requests.length && !eligible.length) return '';
     const left = Math.min(...eligible.map((e) => e.daysLeft));
-    const open = requests.find((r) => r.status !== 'refunded');
+    const open = requests.find((r) => !['refunded', 'rejected', 'closed'].includes(r.status));
     return `<section class="returns" aria-label="Returns">
       ${eligible.length ? `<div class="notice"><p>Need to send a book back? You have ${left} ${left === 1 ? 'day' : 'days'} left to return it.</p>
         <button type="button" class="btn btn-line" data-action="return-item" data-order="${order.id}">Return a book</button></div>` : ''}
       ${requests.map(returnCard).join('')}
-      ${open ? `<div class="demo-box"><p>Demo only: stands in for the shop approving, receiving and refunding the return.</p><button type="button" class="btn btn-line btn-small" data-action="return-advance" data-return="${open.id}">Move return to the next stage</button></div>` : ''}
+      ${open && !onServer() ? `<div class="demo-box"><p>Demo only: stands in for the shop approving, receiving and refunding the return.</p><button type="button" class="btn btn-line btn-small" data-action="return-advance" data-return="${open.id}">Move return to the next stage</button></div>` : ''}
     </section>`;
+  }
+
+  /* Cash has no payment to send money back to, so the customer gives a UPI ID or a bank account. */
+  function refundFields() {
+    const box = (name, label, attrs) => `<div class="field"><label for="ret-${name}">${label}</label><input id="ret-${name}" name="${name}" type="text" autocomplete="off" spellcheck="false" ${attrs} aria-describedby="e-ret-${name}"><p class="field-error" id="e-ret-${name}" hidden></p></div>`;
+    return `<fieldset class="ret-group"><legend>Where should we send your refund?</legend>
+        <label class="of-option"><input type="radio" name="refundKind" value="upi" checked><span>UPI ID</span></label>
+        <label class="of-option"><input type="radio" name="refundKind" value="bank"><span>Bank account</span></label></fieldset>
+      <div data-refund="upi">${box('upi', 'UPI ID', 'inputmode="email" autocapitalize="none" maxlength="165" placeholder="name@okaxis"')}</div>
+      <div data-refund="bank" hidden>${box('accountName', 'Name on the account', 'maxlength="80"')}${box('account', 'Account number', 'inputmode="numeric" maxlength="24"')}${box('ifsc', 'IFSC code', 'autocapitalize="characters" maxlength="14" placeholder="HDFC0001234"')}</div>`;
   }
 
   /* The form in the pop-up: which book, why, and where the refund goes. */
   function returnForm(order, reasons) {
     const eligible = returnableOf(order.id);
     const left = Math.min(...eligible.map((e) => e.daysLeft));
+    /* A book can be in the order as a hardcover and a paperback, so the choice names both. */
+    const value = (e) => `${esc(e.bookId)}|${esc(e.format || '')}`;
+    const name = (e) => {
+      const line = order.lines.find((l) => l.bookId === e.bookId && (!e.format || l.format === e.format)) || e;
+      return `${esc(lineBook(line).title)}${e.format ? `, ${D.FORMATS[e.format].label}` : ''}`;
+    };
     const books = eligible.length > 1
-      ? `<fieldset class="ret-group"><legend>Which book?</legend>${eligible.map((e, i) => `<label class="of-option"><input type="radio" name="book" value="${e.bookId}" ${i === 0 ? 'checked' : ''}><span>${esc(D.bookById(e.bookId).title)}</span></label>`).join('')}</fieldset>`
-      : `<input type="hidden" name="book" value="${eligible[0].bookId}"><p class="ret-book"><strong>${esc(D.bookById(eligible[0].bookId).title)}</strong></p>`;
+      ? `<fieldset class="ret-group"><legend>Which book?</legend>${eligible.map((e, i) => `<label class="of-option"><input type="radio" name="book" value="${value(e)}" ${i === 0 ? 'checked' : ''}><span>${name(e)}</span></label>`).join('')}</fieldset>`
+      : `<input type="hidden" name="book" value="${value(eligible[0])}"><p class="ret-book"><strong>${name(eligible[0])}</strong></p>`;
     return `<form data-form="return" data-order="${order.id}" novalidate class="return-form">
       <p class="sheet-lede">You have ${left} ${left === 1 ? 'day' : 'days'} left to return this order. Send the book back in the condition you received it.</p>
       ${books}
       <fieldset class="ret-group"><legend>Why are you returning it?</legend>${Object.entries(reasons).map(([key, label]) => `<label class="of-option"><input type="radio" name="reason" value="${key}"><span>${label}</span></label>`).join('')}
         <p class="field-error" id="e-ret-reason" hidden></p></fieldset>
       <div class="field"><label for="ret-note">Tell us more <span class="ret-opt">(optional)</span></label><textarea id="ret-note" name="note" rows="3" maxlength="300" aria-describedby="e-ret-note"></textarea><p class="field-error" id="e-ret-note" hidden></p></div>
-      <p class="hint">${order.payment.method === 'COD' ? 'Because you paid on delivery, we will ask for a UPI ID or bank account for the refund.' : 'The refund goes back to the way you paid.'}</p>
+      ${order.payment.method === 'COD' ? `${refundFields()}<p class="hint">You paid on delivery, so we send the refund here once the book is back with us.</p>` : '<p class="hint">The refund goes back to the way you paid.</p>'}
       <button type="submit" class="btn btn-solid btn-block">Request return</button></form>`;
   }
+
+  const CANCELLABLE = ['pending_payment', 'confirmed', 'paid', 'packed'];
+  const canCancel = (order) => (order.can ? order.can.cancel : CANCELLABLE.includes(order.status));
+  const ENDED = ['delivered', 'cancelled', 'rto'];
+  const canPay = (order) => (order.can ? order.can.pay : order.status === 'pending_payment');
+  const refundOf = (order) => (order.refund ? { amount: order.refund.amount, done: order.refund.status === 'done' }
+    : order.refunded ? { amount: order.refunded, done: true } : order.refundOwed ? { amount: order.refundOwed, done: false } : null);
+  const refundTo = (order) => (order.payment.method === 'COD' ? 'your UPI ID or bank account' : 'your original payment method');
 
   /* ---- Cancelling: its own screen, with the books, a reason and what comes back ---- */
   function cancelPage(reasons) {
     const order = state.orderView;
-    const open = order && ['pending_payment', 'confirmed', 'paid', 'packed'].includes(order.status);
-    const shell = (body) => ({ title: 'Cancel order', tab: 'orders', html: `<div class="wrap page narrow cx">${pageBar('Cancel order', '#/orders')}<h1 class="pg-h1">Cancel order</h1>${body}</div>` });
+    const open = order && canCancel(order);
+    const shell = (body) => ({ title: 'Cancel order', tab: 'orders', html: `<div class="wrap page narrow cx${open ? ' fills' : ''}">${pageBar('Cancel order', '#/orders')}<h1 class="pg-h1">Cancel order</h1>${body}</div>` });
     if (!open) {
       const why = !order ? (state.orderError || 'We could not find that order.')
         : order.status === 'cancelled' ? 'This order is already cancelled.' : 'This order has already left the warehouse, so it cannot be cancelled.';
       return shell(`<div class="empty"><p>${esc(why)}</p><a class="btn btn-solid" href="#/orders">Back to my orders</a></div>`);
     }
     const items = order.lines.map((line) => {
-      const b = D.bookById(line.bookId);
-      return `<li><span class="cx-cover">${cover(b)}</span><div><strong>${esc(b.title)}</strong><span>${esc(b.author)} · ${D.FORMATS[line.format].label}${line.qty > 1 ? ` × ${line.qty}` : ''}</span><b>${money(line.total)}</b></div></li>`;
+      const b = lineBook(line);
+      return `<li><span class="cx-cover">${lineCover(line)}</span><div><strong>${esc(b.title)}</strong><span>${b.author ? `${esc(b.author)} · ` : ''}${D.FORMATS[line.format].label}${line.qty > 1 ? ` × ${line.qty}` : ''}</span><b>${money(line.total)}</b></div></li>`;
     }).join('');
     const refund = order.payment.method !== 'COD' && order.payment.status === 'paid' ? order.total : 0;
     return shell(`<form data-form="cancel" data-order="${order.id}" novalidate>
@@ -1269,20 +1459,23 @@
       </section>
       <div class="cx-bar">
         <p><small>Refund details</small><strong>${refund ? money(refund) : 'Nothing charged'}</strong></p>
-        <button type="submit" class="btn btn-solid cx-submit"><span>Request cancellation</span>${icon('arrow')}</button>
+        <button type="submit" class="btn btn-solid cx-submit"><span>Cancel order</span>${icon('arrow')}</button>
       </div></form>`);
   }
 
   /* ---- My orders on phones: search, filters, one card per order, and a track sheet ---- */
   const ORDER_HEADLINE = {
     pending_payment: 'Payment pending', confirmed: 'Order confirmed', paid: 'Payment received', packed: 'Packed',
-    shipped: 'On the way', delivered: 'Delivered', cancelled: 'Cancelled',
+    shipped: 'On the way', delivered: 'Delivered', cancelled: 'Cancelled', rto: 'Came back to us',
   };
   const ON_THE_WAY = ['confirmed', 'paid', 'packed', 'shipped'];
   const orderFilter = () => state.ordersFilter || (state.ordersFilter = { q: '', status: 'all', time: 'all' });
   const dayLabel = (date) => date.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
-  const clockLabel = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  const clockLabel = (iso) => new Date(iso).toLocaleTimeString('en-IN', { ...INDIA, hour: 'numeric', minute: '2-digit' });
+  /* A plain date such as 2026-12-31 is that day everywhere, whatever the reader's clock says. */
+  const asDay = (value) => { const [y, m, d] = String(value).split('-').map(Number); return new Date(y, m - 1, d); };
   const arrivesBy = (order) => {
+    if (order.promisedBy) return asDay(order.promisedBy);
     const days = Math.max(0, ...order.lines.filter((l) => l.format !== 'ebook').map((l) => l.days || 0));
     return new Date(new Date(order.createdAt).getTime() + days * 86400000);
   };
@@ -1297,7 +1490,7 @@
       if (status === 'onway' && !ON_THE_WAY.includes(o.status)) return false;
       if (new Date(o.createdAt).getTime() < since) return false;
       if (!needle) return true;
-      const words = o.lines.map((l) => { const b = D.bookById(l.bookId); return `${b.title} ${b.author}`; }).join(' ');
+      const words = o.lines.map((l) => { const b = lineBook(l); return `${b.title} ${b.author}`; }).join(' ');
       return `${o.id} ${words}`.toLowerCase().includes(needle);
     });
   }
@@ -1307,29 +1500,30 @@
     const cancelled = order.status === 'cancelled';
     const unpaid = order.status === 'pending_payment';
     const deliveredAt = (order.events.find((e) => e.status === 'delivered') || {}).at;
-    const sub = cancelled ? `Order ${order.id}`
+    const sub = cancelled || order.status === 'rto' ? `Order ${order.id}`
       : unpaid ? `Order ${order.id} · pay to confirm it` : done ? `Order ${order.id}${deliveredAt ? ` · ${dayLabel(new Date(deliveredAt))}` : ''}`
-      : order.lines.every((l) => l.format === 'ebook') ? `Order ${order.id} · download link sent` : `Arriving by ${dayLabel(arrivesBy(order))}`;
+      : order.lines.every((l) => l.format === 'ebook') ? `Order ${order.id} · ${onServer() ? 'in your library' : 'download link sent'}` : `Arriving by ${dayLabel(arrivesBy(order))}`;
     const mark = cancelled ? meIcon('cross') : done ? meIcon('tick') : unpaid ? icon('money') : icon('truck');
     const lines = order.lines.map((l) => {
-      const b = D.bookById(l.bookId);
-      return `<a class="od-line" href="#/order/${order.id}"><span class="od-cover">${cover(b)}</span>
+      const b = lineBook(l);
+      return `<a class="od-line" href="#/order/${order.id}"><span class="od-cover">${lineCover(l)}</span>
         <span class="od-text"><strong>${esc(b.title)}</strong><small>${esc(b.author)}</small><small>${D.FORMATS[l.format].label} × ${l.qty} · <b>${money(l.total)}</b></small></span><i class="me-chevron" aria-hidden="true"></i></a>`;
     }).join('');
     const reviewing = order.lines.find((l) => canReview(order, l));
     const returning = returnableOf(order.id).length > 0;
-    const refundLine = cancelled && (order.refundOwed || order.refunded)
-      ? `<p class="od-return od-refund"><span>${order.refunded ? 'Refunded' : 'Refund on its way'}</span><small>${money(order.refunded || order.refundOwed)} to your original payment method</small></p>` : '';
-    const returned = refundLine + returnsOf(order.id).map((r) => `<a class="od-return" href="#/order/${order.id}"><span>${RETURN_STATUS[r.status]}</span><small>${esc(D.bookById(r.bookId).title)}</small><i class="me-chevron" aria-hidden="true"></i></a>`).join('');
-    const canCancel = ['pending_payment', 'confirmed', 'paid', 'packed'].includes(order.status);
+    const refund = refundOf(order);
+    const refundLine = ENDED.includes(order.status) && !done && refund
+      ? `<p class="od-return od-refund"><span>${refund.done ? 'Refunded' : 'Refund on its way'}</span><small>${money(refund.amount)}</small></p>` : '';
+    const returned = refundLine + returnsOf(order.id).map((r) => `<a class="od-return" href="#/order/${order.id}"><span>${RETURN_STATUS[r.status]}</span><small>${esc(lineBook(r).title)}</small><i class="me-chevron" aria-hidden="true"></i></a>`).join('');
     const act = (action, mark2, label, extra = '') => `<button type="button" class="btn od-act" data-action="${action}" data-order="${order.id}"${extra}>${mark2}<span>${label}</span></button>`;
     const actions = [
-      unpaid ? act('order-pay', icon('money'), `Pay ${money(order.total)}`) : '',
-      cancelled || unpaid ? '' : act('track-order', meIcon('route'), 'Track order'),
-      canCancel ? act('order-cancel', meIcon('cancel'), 'Cancel order') : '',
+      canPay(order) ? act('order-pay', icon('money'), `Pay ${money(order.total)}`) : '',
+      cancelled || unpaid ? '' : act('track-order', meIcon('route'), 'Track<i> order</i>'),
+      canCancel(order) ? act('order-cancel', meIcon('cancel'), 'Cancel<i> order</i>') : '',
+      ENDED.includes(order.status) ? act('order-again', icon('bag'), 'Buy again') : '',
       reviewing ? act('write-review', meIcon('starline'), 'Write a&nbsp;review', ` data-book="${reviewing.bookId}"`) : '',
-      returning ? act('return-item', meIcon('undo'), 'Return item') : '',
-      `<a class="btn od-act" href="#/info/contact">${meIcon('headset')}<span>Need help?</span></a>`,
+      returning ? act('return-item', meIcon('undo'), 'Return<i> item</i>') : '',
+      `<a class="btn od-act" href="#/info/contact">${meIcon('headset')}<span><i>Need help?</i><b>Help</b></span></a>`,
     ].filter(Boolean).join('');
     return `<section class="od-card" aria-label="Order ${order.id}">
       <header class="od-head od-${order.status}"><span class="od-mark">${mark}</span><div><h2>${ORDER_HEADLINE[order.status]}</h2><p>${esc(sub)}</p></div><span class="od-total"><small>Order total</small>${money(order.total)}</span></header>
@@ -1357,29 +1551,57 @@
       <div class="of-foot"><button type="button" class="btn btn-line" data-action="orders-filter-clear">Clear all</button><button type="button" class="btn btn-solid" data-action="orders-filter-done">Show results</button></div>`;
   }
 
+  /* Every step of an order: what it is called, when it happened, and what to expect while it has not. */
+  const stepList = (steps) => `<ol class="tk-steps">${steps.map(([label, time, note, bad]) => `<li class="${time ? 'done' : ''}${bad ? ' is-bad' : ''}"><span class="tk-dot" aria-hidden="true">${time ? icon(bad ? 'close' : 'check') : ''}</span>
+        <div><strong>${label}</strong>${note ? `<small>${note}</small>` : ''}</div>${time ? `<time datetime="${esc(time)}">${when(time)}</time>` : ''}</li>`).join('')}</ol>`;
+
+  function orderSteps(order) {
+    const at = (status) => (order.events.filter((e) => e.status === status).pop() || {}).at;
+    const cod = order.payment.method === 'COD';
+    const cancelled = order.status === 'cancelled';
+    const cameBack = order.status === 'rto';
+    const paidAt = at('paid') || at('confirmed');
+    const printed = order.lines.find((l) => l.format !== 'ebook');
+    const from = printed && D.warehouseById(printed.warehouseId);
+    const parcel = (order.shipments || [])[0];
+    const failedAt = !paidAt && at('payment_failed');
+    const steps = [
+      ['Order placed', at('pending_payment') || at('confirmed') || order.createdAt, ''],
+      ...(failedAt ? [['Payment failed', failedAt, 'You were not charged', true]] : []),
+      ...(paidAt || !cancelled ? [[cod ? 'Order confirmed' : 'Payment received', paidAt, cod ? 'Pay when it arrives' : paidAt ? '' : 'Waiting for your payment']] : []),
+      ...(printed && (at('packed') || !cancelled) ? [['Packed', at('packed'), from ? `${esc(from.area)}, ${esc(from.city)}` : '']] : []),
+      ...(printed && (at('shipped') || !cancelled) ? [['On the way', at('shipped'), parcel ? `With ${esc(parcel.courier)}` : '']] : []),
+    ];
+    if (cameBack) steps.push(['Came back to us', at('rto'), 'The courier could not deliver it', true]);
+    else if (cancelled) steps.push(['Cancelled', at('cancelled') || order.createdAt, order.cancellation ? esc(order.cancellation.reasonLabel || '') : '', true]);
+    else if (!printed) steps.push([onServer() ? 'Added to your library' : 'Download link sent', paidAt, onServer() ? '' : esc(order.contact.email)]);
+    else if (at('delivered')) steps.push(['Delivered', at('delivered'), '']);
+    else steps.push(['Arriving', '', `Expected by ${dayLabel(arrivesBy(order))}`]);
+    return stepList(steps);
+  }
+
+  /* The courier's real logo in place of its name. A courier without one shows its name. */
+  const COURIER_LOGO = {
+    'Delhivery': 'assets/couriers/delhivery.webp', 'Blue Dart': 'assets/couriers/blue-dart.svg',
+    'India Post': 'assets/couriers/india-post.webp', 'Shiprocket': 'assets/couriers/shiprocket.svg',
+  };
+  const courierName = (name) => `<strong class="tk-courier">${COURIER_LOGO[name] ? `<img src="${COURIER_LOGO[name]}" alt="${esc(name)}" title="${esc(name)}">` : `<span>${esc(name)}</span>`}</strong>`;
+
+  /* Who is carrying it, the number, and the courier's own page. Only a web address becomes a link. */
+  function parcels(order) {
+    return (order.shipments || []).map((p) => `<div class="tk-parcel"><div><small>Courier</small>${courierName(p.courier)}</div>
+        <div><small>Tracking number</small><strong>${esc(p.tracking)}</strong></div>
+        ${/^https?:\/\//i.test(p.url || '') ? `<a class="btn btn-solid btn-small" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span>Track<i> parcel</i></span></a>` : ''}</div>`).join('');
+  }
+
   /* The track sheet: when each step happened, and when the next one is expected. */
   function trackSheet(orderId) {
     const order = (state.myOrders || []).find((o) => o.id === orderId);
     if (!order) return '<p class="hint">We could not find that order.</p>';
-    const at = (status) => (order.events.find((e) => e.status === status) || {}).at;
-    const physical = order.lines.filter((l) => l.format !== 'ebook');
-    const w = physical.length ? D.warehouseById(physical[0].warehouseId) : null;
-    const eta = dayLabel(arrivesBy(order));
-    const paidAt = at('paid') || at('confirmed');
-    const steps = [
-      ['Order placed', at('pending_payment') || at('confirmed') || order.createdAt, ''],
-      [order.payment.method === 'COD' ? 'Order confirmed' : 'Payment received', paidAt, order.payment.method === 'COD' ? 'Pay when it arrives' : ''],
-      ...(w ? [
-        [`Packed in ${w.city}`, at('packed'), `${w.area} warehouse`],
-        ['On the way', at('shipped'), `Leaves before ${w.cutoff}`],
-        [order.status === 'delivered' ? 'Delivered' : 'Arriving', at('delivered'), order.status === 'delivered' ? '' : `Expected by ${eta}`],
-      ] : [['Download link sent', paidAt, esc(order.contact.email)]]),
-    ];
     const items = order.lines.reduce((n, l) => n + l.qty, 0);
-    return `<div class="tk-box"><span class="tk-covers">${order.lines.slice(0, 3).map((l) => `<span class="od-cover">${cover(D.bookById(l.bookId))}</span>`).join('')}</span>
+    return `<div class="tk-box"><span class="tk-covers">${order.lines.slice(0, 3).map((l) => `<span class="od-cover">${lineCover(l)}</span>`).join('')}</span>
         <div><small>In this order</small><strong>${items} ${items === 1 ? 'item' : 'items'}</strong></div></div>
-      <ol class="tk-steps">${steps.map(([label, when, note]) => `<li class="${when ? 'done' : ''}"><span class="tk-dot" aria-hidden="true">${when ? icon('check') : ''}</span>
-        <div><strong>${label}</strong>${note ? `<small>${note}</small>` : ''}${when ? '' : ''}</div>${when ? `<time datetime="${when}">${clockLabel(when)}</time>` : ''}</li>`).join('')}</ol>`;
+      ${orderSteps(order)}${parcels(order)}`;
   }
 
   function phoneOrders() {
@@ -1396,36 +1618,106 @@
   }
 
   /* My library: the e-books a customer has paid for. */
+  /* ---- Updates: what has happened to this customer's orders, in one list ---- */
+  /* Cancelled by the shop, not by the customer. */
+  const BY_SHOP = ['shop', 'unpaid'];
+  const ORDER_NEWS = {
+    confirmed: () => ['tick', 'Order confirmed', 'We are getting it ready.', true],
+    paid: () => ['tick', 'Payment received', 'We have your order.', true],
+    payment_failed: () => ['cancel', 'Payment did not go through', 'You were not charged. Open the order to try again.', true],
+    packed: () => ['tick', 'Packed', 'It is waiting for the courier.'],
+    shipped: (o) => ['route', 'On the way', `${(o.shipments || [])[0] ? `With ${o.shipments[0].courier}. ` : ''}${o.status === 'shipped' ? `Expected by ${dayLabel(arrivesBy(o))}.` : ''}`],
+    delivered: () => ['delivered', 'Delivered', 'We hope you enjoy it.'],
+    rto: () => ['undo', 'Came back to us', 'The courier could not deliver it.'],
+    cancelled: (o) => ['cancel', 'Order cancelled', o.cancellation ? o.cancellation.note && o.cancellation.reason === 'shop' ? o.cancellation.note : o.cancellation.reasonLabel || '' : '', !(o.cancellation && BY_SHOP.includes(o.cancellation.reason))],
+    'refund:done': () => ['undo', 'Refund sent', 'Banks usually take 5 to 7 working days to show it.'],
+  };
+  const RETURN_NEWS = {
+    approved: () => ['swap', 'Return approved', 'The courier will collect it from your address.'],
+    rejected: (r) => ['cancel', 'Return not accepted', r.rejectedReason || ''],
+    received: () => ['tick', 'We have your returned book', 'Your refund is next.'],
+    closed: () => ['cancel', 'Return closed', 'The book did not reach us.'],
+  };
+  /* "own" marks what the customer did just now themselves. It is listed, but never counted as new. */
+  function updatesFrom(orders, requests) {
+    const news = (say, about, at, orderId, books) => {
+      if (!say) return [];
+      const [glyph, title, note, own = false] = say(about);
+      return [{ at, orderId, glyph, title, note, own, books }];
+    };
+    return [
+      ...orders.flatMap((o) => o.events.flatMap((e) => news(ORDER_NEWS[e.status], o, e.at, o.id, o.lines.map((l) => l.title || lineBook(l).title).join(', ')))),
+      ...requests.flatMap((r) => r.events.flatMap((e) => news(RETURN_NEWS[e.status], r, e.at, r.orderId, r.title || lineBook(r).title))),
+    ].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 50);
+  }
+  const newUpdates = () => (state.updates || []).filter((u) => !u.own && new Date(u.at) > new Date(state.updatesSeen || 0));
+
+  /* ---- messages on the phone or computer. state.push is what this browser can do: none, off, on, blocked or iphone ---- */
+  const PUSH = {
+    off: ['Get order updates', 'A message here when it ships and arrives.', '<button type="button" class="btn btn-solid btn-small" data-action="push-on">Turn on</button>'],
+    on: ['Order updates are on', 'We will message you on this device.', '<button type="button" class="link" data-action="push-off">Turn off</button>'],
+    blocked: ['Messages are blocked', 'Your browser is blocking messages from this shop. You can allow them in its site settings.', ''],
+    iphone: ['Get order updates on your iPhone', 'Tap the Share button, choose Add to Home Screen, then open the shop from there and turn updates on.', ''],
+  };
+  function pushRow() {
+    const say = onServer() && PUSH[state.push];
+    if (!say) return '';
+    const [title, note, button] = say;
+    return `<section class="push-row" aria-label="Order updates on this device"><span class="up-mark" aria-hidden="true">${meIcon('bell')}</span><div><strong>${title}</strong><p>${note}</p></div>${button}</section>`;
+  }
+  /* On an order it is only an offer, so it is left out where there is nothing to do or nothing left to hear. */
+  const orderPush = (order) => (order.can && order.can.notify && ['off', 'iphone'].includes(state.push) && ['confirmed', 'paid', 'packed', 'shipped'].includes(order.status) ? pushRow() : '');
+
+  function updates() {
+    const list = state.updates || [];
+    const fresh = new Set(newUpdates());
+    let body;
+    if (!signedInAs()) {
+      body = `<div class="signin-card"><p>Sign in with ${signInWith()} to see news about your orders, returns and refunds.</p>
+        <button type="button" class="btn btn-solid" data-action="open-signin" data-then="updates">Sign in</button></div>`;
+    } else if (!list.length) {
+      body = '<div class="empty"><p>No updates yet. When you order a book, each step shows up here and in your email.</p><a class="btn btn-solid" href="#/books">Browse the books</a></div>';
+    } else {
+      body = `<ul class="up-list">${list.map((u) => `<li${fresh.has(u) ? ' class="is-new"' : ''}><a href="#/order/${esc(u.orderId)}">
+        <span class="up-mark" aria-hidden="true">${meIcon(u.glyph)}</span>
+        <span class="up-text"><strong>${u.title}${fresh.has(u) ? '<span class="sr-only"> (new)</span>' : ''}</strong>${u.note ? `<span>${esc(u.note)}</span>` : ''}<small>${esc(u.books)} · ${esc(u.orderId)}</small></span>
+        <time datetime="${esc(u.at)}">${when(u.at)}</time></a></li>`).join('')}</ul>`;
+    }
+    return { title: 'Updates', tab: 'account', html: `<div class="wrap page narrow${list.length && signedInAs() ? ' fills' : ''}">${pageBar('Updates')}<h1 class="pg-h1">Updates</h1>${signedInAs() ? pushRow() : ''}${body}</div>` };
+  }
+
   function library() {
     const who = signedInAs();
     let body;
     if (!who) {
-      body = `<div class="signin-card"><p>Sign in with your mobile number to open the e-books you have bought.</p>
+      body = `<div class="signin-card"><p>Sign in with ${signInWith()} to open the e-books you have bought.</p>
         <button type="button" class="btn btn-solid" data-action="open-signin" data-then="library">Sign in</button></div>`;
     } else if (!(state.library || []).length) {
       body = `<div class="empty"><p>Your e-books will appear here as soon as you buy one.</p><a class="btn btn-solid" href="#/books" data-action="pick-format" data-format="ebook">Browse e-books</a></div>`;
     } else {
       body = `<ul class="lib-list">${state.library.map((item) => {
-        const b = D.bookById(item.bookId);
+        const b = lineBook(item);
         const day = new Date(item.boughtAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-        return `<li><a class="lib-cover" href="#/book/${b.id}">${cover(b)}</a>
+        /* The reader holds only the free pages and ends by selling the book, so it is not for people who own it. */
+        const opening = !onServer() && root.IFReader.has(b.id);
+        return `<li><a class="lib-cover" href="${b.id ? `#/book/${b.id}` : `#/order/${item.orderId}`}">${lineCover(item)}</a>
           <div><strong>${esc(b.title)}</strong><span>${esc(b.author)}</span>
-            <span class="lib-tags"><i>E-book</i>${item.formats.map((f) => `<i>${f}</i>`).join('')}${Date.now() - new Date(item.boughtAt).getTime() < 7 * 86400000 ? '<i class="is-new">New</i>' : ''}</span>
+            <span class="lib-tags">${item.formats.map((f) => `<i>${f}</i>`).join('')}${Date.now() - new Date(item.boughtAt).getTime() < 7 * 86400000 ? '<i class="is-new">New</i>' : ''}</span>
             <small>Bought ${day}</small>
-            <div class="lib-acts">${root.IFReader.has(b.id) ? `<button type="button" class="btn btn-solid btn-small" data-action="read" data-book="${b.id}">Read</button>` : ''}
-              <button type="button" class="btn btn-line btn-small" data-action="library-download" data-book="${b.id}">${icon('download')}<span>Download</span></button></div></div></li>`;
+            <div class="lib-acts">${opening ? `<button type="button" class="btn btn-solid btn-small" data-action="read" data-book="${b.id}">Read</button>` : ''}
+              ${item.ready === false ? '<small>The file is being prepared. It will be here soon.</small>' : `<button type="button" class="btn ${opening ? 'btn-line' : 'btn-solid'} btn-small" data-action="library-download" data-book="${b.id || item.bookId}">${icon('download')}<span>Download</span></button>`}</div></div></li>`;
       }).join('')}</ul>
-        <p class="hint">You can read an e-book here, or download it for another e-reader app. Some e-books are protected, and open in a reader app such as Adobe Digital Editions. Demo: Read shows the sample chapter and Download gives a placeholder file until the publisher supplies the real files.</p>`;
+        <p class="hint">${onServer() ? 'Download an e-book to read it in any e-reader app. Your copy has your name in it. Once you download a book, its order can no longer be cancelled.' : 'You can read an e-book here, or download it for another e-reader app. Some e-books are protected, and open in a reader app such as Adobe Digital Editions. Read shows the opening pages. Download gives the publisher’s file, or a short placeholder if none has been uploaded yet.'}</p>`;
     }
-    return { title: 'My library', tab: 'account', html: `<div class="wrap page narrow">${pageBar('My library')}<h1 class="pg-h1">My library</h1>${body}</div>` };
+    return { title: 'My library', tab: 'account', html: `<div class="wrap page narrow${who && (state.library || []).length ? ' fills' : ''}">${pageBar('My library')}<h1 class="pg-h1">My library</h1>${body}</div>` };
   }
 
   function orders() {
     let body;
     if (!signedInAs()) {
-      body = `<div class="signin-card"><p>Sign in with your mobile number to see every order you have placed, follow a parcel and review books you have bought.</p>
+      body = `<div class="signin-card"><p>Sign in with ${signInWith()} to see every order you have placed, follow a parcel and review books you have bought.</p>
         <button type="button" class="btn btn-solid" data-action="open-signin" data-then="orders">Sign in</button>
-        <p class="hint">Just placed an order? Its page opened when you paid, and it stays open in this browser.</p></div>`;
+        ${onServer() ? '<p class="hint">Bought as a guest? <a href="#/orders/find">Find my order</a> with its number and your email.</p>' : '<p class="hint">Just placed an order? Its page opened when you paid, and it stays open in this browser.</p>'}</div>`;
     } else if (!(state.myOrders || []).length) {
       body = `<div class="empty"><p>You have no orders yet. Once you buy a book, you can follow it here from the warehouse to your door.</p><a class="btn btn-solid" href="#/books">Browse the books</a></div>`;
     } else {
@@ -1435,67 +1727,111 @@
         const toReview = o.lines.filter((l) => canReview(o, l) && !offered.has(l.bookId));
         toReview.forEach((l) => offered.add(l.bookId));
         return `<li><a href="#/order/${o.id}"><span><strong>${o.id}</strong>
-        <span>${o.lines.map((l) => esc(D.bookById(l.bookId).title)).join(', ')}</span>
+        <span>${o.lines.map((l) => esc(lineBook(l).title)).join(', ')}</span>
         <span class="status status-${o.status}">${STATUS[o.status]}</span></span><span>${money(o.total)} ${icon('arrow')}</span></a>
-        ${toReview.length ? `<div class="order-review">${toReview.map((l) => reviewButton(l.bookId, toReview.length > 1 ? `Review ${esc(D.bookById(l.bookId).title)}` : 'Write a review')).join('')}</div>` : ''}</li>`;
+        ${toReview.length ? `<div class="order-review">${toReview.map((l) => reviewButton(l.bookId, toReview.length > 1 ? `Review ${esc(lineBook(l).title)}` : 'Write a review')).join('')}</div>` : ''}</li>`;
       }).join('')}</ul>`;
     }
     const who = signedInAs() ? `<p class="signed-in">Signed in as ${esc(signedInAs())} <button type="button" class="link" data-action="sign-out">Sign out</button></p>` : '';
     const hasOrders = signedInAs() && (state.myOrders || []).length;
-    return { title: 'Orders', tab: 'orders', html: `<div class="wrap page narrow">${hasOrders ? phoneOrders() : pageBar('My orders', '#/account')}<div class="${hasOrders ? 'orders-wide' : ''}"><h1 class="${hasOrders ? '' : 'pg-h1'}">Your orders</h1>${who}${body}</div></div>` };
+    return { title: 'Orders', tab: 'orders', html: `<div class="wrap page narrow${hasOrders ? ' fills' : ''}">${hasOrders ? phoneOrders() : pageBar('My orders', '#/account')}<div class="${hasOrders ? 'orders-wide' : ''}"><h1 class="${hasOrders ? '' : 'pg-h1'}">Your orders</h1>${who}${body}</div></div>` };
   }
 
-  const FLOW = ['paid', 'packed', 'shipped', 'delivered'];
+  /* The headline of an order's own page. */
+  const orderTitle = (order) => ({ pending_payment: 'Almost there', cancelled: 'Order cancelled', delivered: 'Delivered', shipped: 'On the way', packed: 'Packed', rto: 'We could not deliver it' }[order.status] || 'Order placed');
+
+  /* An order is private. Someone without the right to see it is offered the two ways in. */
+  function orderMissing() {
+    const who = signedInAs();
+    const find = onServer() ? `<a class="btn ${who ? 'btn-solid' : 'btn-line'}" href="#/orders/find">Find my order</a>` : '';
+    return { title: 'Order', tab: 'orders', html: `<div class="wrap page narrow">${pageBar('Order', '#/orders')}<h1>Order not found</h1><p class="lede">${esc(state.orderError || 'We could not find that order.')}</p>
+        <p class="hint">Orders are private. ${who ? `You are signed in as ${esc(who)}, and this order is not in that account.` : `Sign in with ${signInWith()} to see it${onServer() ? ', or ask for a new link by email' : ''}.`}</p>
+        <div class="order-actions">${who ? `${find}<a class="btn btn-line" href="#/orders">My orders</a>` : `<button type="button" class="btn btn-solid" data-action="open-signin" data-then="orders">Sign in</button>${find}`}</div></div>` };
+  }
+
+  const PAID_BY = { UPI: 'UPI', Card: 'Card', COD: 'Cash on delivery' };
+  function orderMoney(order) {
+    return `<section class="parcel or-money"><h2>Price details</h2>
+      <dl class="totals"><div><dt>Items (${order.lines.reduce((n, l) => n + l.qty, 0)})</dt><dd>${money(order.subtotal)}</dd></div>
+        ${order.discount ? `<div class="is-saving"><dt>${esc(order.coupon || 'Offer')}</dt><dd>−${money(order.discount)}</dd></div>` : ''}
+        <div><dt>Delivery</dt><dd${order.shipping ? '' : ' class="is-free"'}>${order.shipping ? money(order.shipping) : 'Free'}</dd></div>
+        <div class="totals-due"><dt>Total</dt><dd>${money(order.total)}</dd></div></dl>
+      <p class="line-sub">${order.payment.method !== 'COD' && order.payment.status === 'paid' ? 'Paid by ' : ''}${PAID_BY[order.payment.method]}${order.status === 'pending_payment' ? ', not paid yet' : ''}</p></section>`;
+  }
+
+  function orderPlace(order) {
+    const a = order.address;
+    const where = a ? [a.line1, a.line2, a.landmark, `${a.city} ${a.pincode}`, a.state].filter(Boolean).map(esc).join('<br>') : '';
+    return `<section class="parcel"><h2>${a ? 'Delivery address' : 'Your details'}</h2><address><strong>${esc(order.contact.name)}</strong><br>${where}${where ? '<br>' : ''}${order.contact.phone ? `+91 ${esc(order.contact.phone)}<br>` : ''}${esc(order.contact.email)}</address></section>`;
+  }
+
+  /* After a guest order: the number is already filled in, so one code makes the account. The order and its details join it. */
+  function saveDetails(order) {
+    if (!onServer() || signedInAs() || canPay(order) || order.status === 'cancelled') return '';
+    const mode = signInModes()[0];
+    const field = mode === 'phone'
+      ? `<label for="sd-phone">Mobile number</label><div class="phone-box"><span class="phone-prefix" aria-hidden="true">+91</span><input id="sd-phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" value="${esc(order.contact.phone)}" aria-describedby="e-sd"></div>`
+      : `<label for="sd-email">Email</label><input id="sd-email" name="email" type="email" autocomplete="email" value="${esc(order.contact.email)}" aria-describedby="e-sd">`;
+    return `<section class="save-details" aria-labelledby="sd-title"><div><h2 id="sd-title">Save my details and track this order</h2>
+        <p>Enter the code we send you. Your order, name${order.address ? ' and address' : ''} will be saved to your account. No password needed.</p></div>
+      <form data-form="signin-phone" data-mode="${mode}" data-then="save-details" novalidate>
+        <div class="field">${field}<p class="field-error" id="e-sd" role="alert" hidden></p></div>
+        <button type="submit" class="btn btn-solid">Send code</button></form></section>`;
+  }
 
   function track(id) {
     const order = state.orderView;
-    if (!order || order.id !== id) {
-      return { title: 'Order', tab: 'orders', html: `<div class="wrap page narrow">${pageBar('Order', '#/orders')}<h1>Order not found</h1><p class="lede">${esc(state.orderError || 'We could not find that order.')}</p>
-        <p class="hint">Orders are private. Sign in with the mobile number you used to see it.</p>
-        <button type="button" class="btn btn-solid" data-action="open-signin" data-then="orders">Sign in</button></div>` };
-    }
-    const stage = order.status === 'confirmed' ? 0 : FLOW.indexOf(order.status);
-    const parcels = order.lines.map((l) => {
-      const b = D.bookById(l.bookId);
-      const head = `<h2>${esc(b.title)}</h2><p class="line-sub">${D.FORMATS[l.format].label} × ${l.qty}</p>`;
-      if (l.format === 'ebook') {
-        return `<article class="parcel">${head}<p>${stage >= 0 ? `Your download link is on its way to ${esc(order.contact.email)}.` : 'Your download link is sent as soon as you pay.'}</p>${stage >= 0 ? '<a class="btn btn-line btn-small" href="#/library">Open in My library</a>' : ''}</article>`;
-      }
-      const w = D.warehouseById(l.warehouseId);
-      const steps = [
-        [order.payment.method === 'COD' ? 'Order confirmed' : 'Payment received', order.payment.method === 'COD' ? 'Pay when it arrives' : 'Thank you', stage >= 0],
-        [`Packed in ${w.city}`, `${w.area} warehouse`, stage >= 1],
-        ['On the way', `Leaves before ${w.cutoff}`, stage >= 2],
-        [`Delivered to ${esc(order.address.city)}`, stage >= 3 ? 'Delivered' : `Expected in ${l.days} days`, stage >= 3],
-      ];
-      return `<article class="parcel">${head}<ol class="timeline">${steps.map(([t, sub, done]) => `<li class="${done ? 'done' : ''}"><strong>${t}</strong><span>${esc(sub)}</span></li>`).join('')}</ol></article>`;
+    if (!order || order.id !== id) return orderMissing();
+    const pending = canPay(order);
+    const over = ENDED.includes(order.status);
+    const books = order.lines.map((l) => {
+      const b = lineBook(l);
+      const text = `<span class="or-cover">${lineCover(l)}</span><span class="or-text"><strong>${esc(b.title)}</strong>${b.author ? `<small>${esc(b.author)}</small>` : ''}<small>${D.FORMATS[l.format].label} × ${l.qty}</small></span><b>${money(l.total)}</b>`;
+      return `<li>${b.id ? `<a href="#/book/${b.id}">${text}</a>` : `<span>${text}</span>`}</li>`;
     }).join('');
-    const pending = order.status === 'pending_payment';
-    const cancelled = order.status === 'cancelled';
-    const canCancel = ['pending_payment', 'confirmed', 'paid', 'packed'].includes(order.status);
+    const failed = order.payment.status === 'failed' ? 'Your last payment did not go through. You were not charged.' : 'Your payment has not gone through yet, so this order is not confirmed.';
     const reviewable = order.lines.filter((l) => canReview(order, l));
-    const demo = !cancelled && !pending && order.status !== 'delivered'
+    const demo = !onServer() && !over && !pending
       ? `<div class="demo-box"><p>Demo only: stands in for the warehouse and the courier.</p><button type="button" class="btn btn-line btn-small" data-action="order-advance" data-order="${order.id}">Move to the next stage</button></div>` : '';
-    const html = `<div class="wrap page narrow">${pageBar(`Order ${order.id}`, '#/orders')}<h1>${pending ? 'Almost there' : cancelled ? 'Order cancelled' : order.status === 'delivered' ? 'Delivered' : 'Order placed'}</h1>
+    const html = `<div class="wrap page narrow fills or-page">${pageBar(`Order ${order.id}`, '#/orders')}<h1>${orderTitle(order)}</h1>
       <p class="lede">Order ${order.id}, ${money(order.total)}. <span class="status status-${order.status}">${STATUS[order.status]}</span></p>
-      ${pending ? `<div class="notice"><p>Your payment has not gone through yet, so this order is not confirmed.</p><button type="button" class="btn btn-solid" data-action="order-pay" data-order="${order.id}">Pay ${money(order.total)}</button></div>` : ''}
-      ${parcels}
+      ${pending ? `<div class="notice"><p>${failed}${order.holdUntil ? ` We are holding your books until ${clockLabel(order.holdUntil)}.` : ''}</p><button type="button" class="btn btn-solid" data-action="order-pay" data-order="${order.id}">Pay ${money(order.total)}</button></div>` : ''}
+      ${saveDetails(order)}
+      ${orderPush(order)}
+      <div class="or-cols"><div>
+      <section class="or-track" aria-label="Tracking">${orderSteps(order)}${parcels(order)}</section>
       ${refundBox(order)}
+      <section class="parcel"><h2>${order.lines.length === 1 ? 'Your book' : 'Your books'}</h2><ul class="or-books">${books}</ul></section>
       ${returnsSection(order)}
       ${reviewable.length ? `<section class="review-prompt" aria-label="Review your books"><h2>Enjoyed it?</h2><p>Tell other readers what you thought.</p>
-        <ul>${reviewable.map((l) => `<li><span>${esc(D.bookById(l.bookId).title)}</span>${reviewButton(l.bookId)}</li>`).join('')}</ul></section>` : ''}
-      ${demo}
-      <div class="order-actions">${canCancel ? `<button type="button" class="btn btn-line" data-action="order-cancel" data-order="${order.id}">Cancel order</button>` : ''}
-        <a class="btn btn-line" href="#/books">Keep browsing</a></div></div>`;
+        <ul>${reviewable.map((l) => `<li><span>${esc(lineBook(l).title)}</span>${reviewButton(l.bookId)}</li>`).join('')}</ul></section>` : ''}
+      ${demo}</div>
+      <div><div class="or-pair">${orderPlace(order)}${orderMoney(order)}</div>
+      <div class="order-actions">${over ? `<button type="button" class="btn btn-solid" data-action="order-again" data-order="${order.id}">Buy again</button>` : ''}
+        ${canCancel(order) ? `<button type="button" class="btn btn-line" data-action="order-cancel" data-order="${order.id}">Cancel order</button>` : ''}
+        ${order.invoice ? `<a class="btn btn-line" href="/api/orders/invoice?order=${encodeURIComponent(order.id)}">Invoice</a>` : ''}
+        <a class="btn btn-line" href="#/info/contact">Need help?</a></div></div></div></div>`;
     return { title: `Order ${order.id}`, tab: 'orders', html };
+  }
+
+  /* For someone who bought as a guest. The answer is the same whether or not the two match, so nobody can test for orders. */
+  function findOrder() {
+    const body = state.findSent
+      ? `<div class="notice" role="status"><p><strong>Check your email.</strong></p><p>If an order with that number was placed with that email, a link to open it is on its way. It can take a minute or two.</p>
+        ${state.gateway === 'test' ? '<p class="hint">Test shop: read it in the <a href="/dev/mail" target="_blank" rel="noopener">test inbox</a>.</p>' : ''}
+        <button type="button" class="btn btn-line" data-action="find-again">Try another order</button></div>`
+      : `<form class="signin-card" data-form="find-order" novalidate><p>Enter your order number and the email you used. We will email you a private link to open the order.</p>
+        ${field('orderId', 'Order number', 'autocomplete="off" autocapitalize="characters" placeholder="IF-10500"')}
+        ${field('email', 'Email', 'type="email" autocomplete="email" placeholder="name@example.com"')}
+        <button type="submit" class="btn btn-solid btn-block">Email me the link</button></form>`;
+    return { title: 'Find my order', tab: 'orders', html: `<div class="wrap page narrow">${pageBar('Find my order', '#/orders')}<h1 class="pg-h1">Find my order</h1>${body}</div>` };
   }
 
   /* A cancelled order that was paid online: what is coming back and where. */
   const refundBox = (order) => {
-    if (order.status !== 'cancelled') return '';
-    if (order.refunded) return `<div class="notice"><p>Refunded ${money(order.refunded)} to your original payment method.</p></div>`;
-    if (order.refundOwed) return `<div class="notice"><p>${money(order.refundOwed)} will go back to your original payment method within 5 to 7 working days.</p></div>`;
-    return '';
+    const refund = ['cancelled', 'rto'].includes(order.status) ? refundOf(order) : null;
+    if (!refund) return '';
+    return `<div class="notice"><p>${refund.done ? `Refunded ${money(refund.amount)} to ${refundTo(order)}.` : `${money(refund.amount)} will go back to ${refundTo(order)} within 5 to 7 working days.`}</p></div>`;
   };
 
   /* A line has reached the buyer when it is delivered, or (for an e-book) paid. The server makes the real decision. */
@@ -1567,6 +1903,20 @@
       <button type="submit" class="btn btn-solid">Send message</button></form>`;
   }
 
+  /* Writers send a manuscript in. Only the real server can keep the file, so the design files do not show this. */
+  function manuscriptForm() {
+    const note = (name) => `<p class="field-error" id="e-m-${name}" hidden></p>`;
+    return `<form data-form="manuscript" novalidate class="contact-form" aria-labelledby="manuscript-title"><h2 id="manuscript-title" class="pg-h2">Send us your manuscript</h2>
+      <div class="field"><label for="m-name">Your name</label><input id="m-name" name="name" maxlength="80" autocomplete="name">${note('name')}</div>
+      <div class="field"><label for="m-email">Email</label><input id="m-email" name="email" type="email" maxlength="120" autocomplete="email">${note('email')}</div>
+      <div class="field"><label for="m-title">Title of the book</label><input id="m-title" name="title" maxlength="120">${note('title')}</div>
+      <div class="field-pair"><div class="field"><label for="m-genre">Kind of book</label>${fieldDropdown('genre', 'm-genre', root.IFApi.manuscripts.genres)}${note('genre')}</div>
+        <div class="field"><label for="m-words">Number of words</label><input id="m-words" name="words" inputmode="numeric" maxlength="9" placeholder="70,000">${note('words')}</div></div>
+      <div class="field"><label for="m-synopsis">What is it about?</label><textarea id="m-synopsis" name="synopsis" rows="6" maxlength="2000"></textarea>${note('synopsis')}</div>
+      <div class="field"><label for="m-file">Your manuscript</label><input id="m-file" name="file" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"><p class="hint">PDF or Word (.docx), up to 15 MB. Only our editors can open it.</p>${note('file')}</div>
+      <button type="submit" class="btn btn-solid">Send manuscript</button></form>`;
+  }
+
   /* A form field built on the site's dropdown, so it looks like the other menus. The chosen value rides in a hidden input. */
   function fieldDropdown(name, id, options) {
     return `<div class="dropdown dd-field" data-dd-field>
@@ -1596,14 +1946,15 @@
 
   function info(slug) {
     if (!Object.hasOwn(INFO, slug)) return notFound();
+    const form = slug === 'contact' ? contactForm() : slug === 'publishing' && root.IFApi && root.IFApi.manuscripts ? manuscriptForm() : '';
     /* Text published from the admin replaces the standard text; it is escaped as plain text. */
     const saved = root.IFPublish && root.IFPublish.read().pages[slug];
     if (saved) {
       const lines = String(saved.body).split(/\n+/).filter((p) => p.trim());
-      return { title: esc(saved.title), tab: 'account', html: `<div class="wrap page narrow" data-info="${slug}">${pageBar(saved.title, '#/')}<h1 class="pg-h1">${esc(saved.title)}</h1>${lines.map((p) => `<p>${esc(p)}</p>`).join('')}${slug === 'contact' ? contactForm() : ''}</div>` };
+      return { title: esc(saved.title), tab: 'account', html: `<div class="wrap page narrow fills info-page" data-info="${slug}">${pageBar(saved.title, '#/')}<h1 class="pg-h1">${esc(saved.title)}</h1><div class="info-text">${lines.map((p) => `<p>${esc(p)}</p>`).join('')}</div>${form}</div>` };
     }
     const [title, paragraphs] = INFO[slug];
-    return { title, tab: 'account', html: `<div class="wrap page narrow" data-info="${slug}">${pageBar(title, '#/')}<h1 class="pg-h1">${title}</h1>${paragraphs.map((p) => `<p>${p}</p>`).join('')}${slug === 'contact' ? contactForm() : ''}</div>` };
+    return { title, tab: 'account', html: `<div class="wrap page narrow fills info-page" data-info="${slug}">${pageBar(title, '#/')}<h1 class="pg-h1">${title}</h1><div class="info-text">${paragraphs.map((p) => `<p>${p}</p>`).join('')}</div>${form}</div>` };
   }
 
   /* The offer card: small label, framed picture, headline, code line, bold line, one button. */
@@ -1623,5 +1974,5 @@
     html: `<div class="wrap page narrow"><h1>Page not found</h1><div class="empty"><a class="btn btn-solid" href="#/books">Browse the books</a></div></div>`,
   });
 
-  root.IFViews = { authors, author, home, books, book, reviews, library, cancelPage, payOffer, payBar, returnForm, addressBook, signOutConfirm, checkout, checkoutExtras, addressBox, profile, account, accountMenu, orderCards, orderFilterSheet, trackSheet, filterCount, orders, track, info, offer, notFound, resultsHtml, countText, summaryHtml, cartLines, freeList, filterSheet, favouritesLines, cartPage, reviewForm, feedbackForm, signInHtml, paymentHtml };
+  root.IFViews = { shelfBook, pushRow, updates, updatesFrom, newUpdates, BOOKS_PAGE, buyButton, buyBarHtml, formatNote, authors, author, home, books, book, reviews, library, cancelPage, payOffer, payBar, returnForm, addressBook, signOutConfirm, checkout, checkoutExtras, addressBox, profile, account, accountMenu, orderCards, orderFilterSheet, trackSheet, filterCount, orders, track, info, offer, notFound, findOrder, amounts, quoteKey, deliverBox, deliverKey, priceLine, refundOf, arrivesBy, resultsHtml, countText, summaryHtml, cartLines, freeList, filterSheet, favouritesLines, cartPage, reviewForm, stockAlertForm, feedbackForm, signInHtml, paymentHtml };
 })(window);

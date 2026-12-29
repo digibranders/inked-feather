@@ -1,8 +1,10 @@
 /* The addresses under /api: the store sends views to one, the admin signs in and reads the figures. */
 'use strict';
 
+const fs = require('node:fs');
 const { viewFrom, isBot } = require('./collect.js');
 const { buildReport } = require('./report.js');
+const { KINDS } = require('./files.js');
 
 const COOKIE = 'if_admin';
 const BODY_LIMIT = 4096;
@@ -41,7 +43,20 @@ function foreign(req) {
   try { return new URL(req.headers.origin).host !== req.headers.host; } catch { return true; }
 }
 
-function createApi({ store, auth, sample = null, log = console.error }) {
+/* The body as bytes, up to a limit. Anything past it is read and dropped so the answer can still be sent. */
+function readBytes(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => { size += chunk.length; if (size <= limit) chunks.push(chunk); });
+    req.on('end', () => (size > limit ? reject(new TooLarge()) : resolve(Buffer.concat(chunks))));
+    req.on('error', reject);
+  });
+}
+
+const FILE_ROUTE = /^\/api\/files\/(cover|backdrop|ebook)\/([a-z0-9-]{1,80})$/;
+
+function createApi({ store, auth, files = null, sample = null, log = console.error }) {
   let minute = 0;
   let seen = new Map();
   /* Kept in memory and never saved, only to slow a flood from one place. */
@@ -83,8 +98,42 @@ function createApi({ store, auth, sample = null, log = console.error }) {
     },
   };
 
+  /* Covers and backdrops are public pictures. An e-book is handed over as a download. */
+  async function fileRoute(req, res, kind, id) {
+    if (!files) { send(res, 404); return; }
+    if (req.method === 'GET') {
+      const found = files.find(kind, id);
+      if (!found) { send(res, 404); return; }
+      const headers = { 'Content-Type': found.type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': kind === 'ebook' ? 'no-store' : 'public, max-age=86400' };
+      if (kind === 'ebook') headers['Content-Disposition'] = `attachment; filename="${id}.${found.ext}"`;
+      res.writeHead(200, headers);
+      fs.createReadStream(found.path).pipe(res);
+      return;
+    }
+    if (!auth.check(cookieOf(req))) { send(res, 401, { error: 'Sign in to the server to change files' }); return; }
+    if (req.method === 'DELETE') { files.remove(kind, id); send(res, 204); return; }
+    if (req.method !== 'PUT') { send(res, 405); return; }
+    const bytes = await readBytes(req, KINDS[kind].max);
+    let saved;
+    try { saved = files.save(kind, id, bytes); } catch (error) {
+      if (error instanceof RangeError) { send(res, 415, { error: 'That file is not an accepted type' }); return; }
+      throw error;
+    }
+    send(res, 200, { url: `/api/files/${kind}/${id}?v=${Date.now()}`, size: saved.size, type: saved.type });
+  }
+
   return async function api(req, res) {
     const url = new URL(req.url, 'http://localhost');
+    const filed = FILE_ROUTE.exec(url.pathname);
+    if (filed) {
+      if (req.method !== 'GET' && foreign(req)) { send(res, 403); return; }
+      try { await fileRoute(req, res, filed[1], filed[2]); } catch (error) {
+        if (error instanceof TooLarge) { send(res, 413); return; }
+        log(`${req.method} ${url.pathname} failed: ${error.message}`);
+        send(res, 503, { error: 'The file could not be handled right now' });
+      }
+      return;
+    }
     const route = routes[`${req.method} ${url.pathname}`];
     if (!route) {
       const known = Object.keys(routes).some((key) => key.endsWith(` ${url.pathname}`));

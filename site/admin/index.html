@@ -29,6 +29,10 @@
         <p class="crumbs" id="crumbs"></p>
         <div class="bar-end">
           <button type="button" class="bar-search" data-action="palette" aria-label="Search orders, books and pages" aria-keyshortcuts="Meta+K Control+K"></button>
+          <div class="bell">
+            <button type="button" class="icon-btn" id="bell-btn" data-action="bell" aria-expanded="false" aria-controls="bell-panel" aria-label="Notifications"></button>
+            <div class="bell-panel" id="bell-panel" role="region" aria-label="Needs attention" hidden></div>
+          </div>
           <div class="account">
             <button type="button" class="who account-btn" id="account-btn" data-action="account" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu" aria-label="Account menu"><span class="who-mark" aria-hidden="true"></span><span class="who-name"></span><span class="account-caret" aria-hidden="true"></span></button>
             <div class="account-menu" id="account-menu" role="menu" aria-labelledby="account-btn" hidden></div>
@@ -59,9 +63,13 @@
   <script src="pager.js"></script>
   <script src="bridge.js"></script>
   <script src="business.js"></script>
+  <script src="epub.js"></script>
   <script src="calendar.js"></script>
   <script src="traffic.js"></script>
   <script src="screens.js"></script>
+  <script src="live-orders.js"></script>
+  <script src="live-readers.js"></script>
+  <script src="live-business.js"></script>
   <script src="admin.js"></script>
 </body>
 </html>

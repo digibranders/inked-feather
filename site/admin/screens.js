@@ -43,7 +43,7 @@
       return table([['Customer'], ['City', 'hide-sm'], ['Orders', 'r'], ['Spent', 'r'], ['Returns', 'r hide-sm'], ['Last order', 'r hide-md']],
         list.map((c) => `<tr data-open="customer:${esc(c.key)}"><td>${opener(`customer:${esc(c.key)}`, esc(c.name), blockOf(c) ? 'Blocked from ordering' : '')}</td><td class="hide-sm">${esc(c.city)}</td><td class="r num">${c.orders}</td><td class="r num">${money(c.spent)}</td><td class="r num hide-sm">${c.returns || '–'}</td><td class="r num hide-md">${day(c.last)}</td></tr>`), 'No customer matches that.');
     }
-    const customers = () => `${head('Customers', `${people().length} people have ordered in the last 30 days`)}
+    const customers = () => `${head('Customers', `${people().length} ${people().length === 1 ? 'person has' : 'people have'} ordered in the last 30 days`)}
       <div class="tools">${searchField('customers', ui.customers.q, 'Search name, city or pincode')}</div><div id="list">${customerList()}</div>`;
     app.drawers.customer = (key) => {
       const c = people().find((x) => x.key === key);
@@ -206,7 +206,15 @@
     };
 
     /* ---- notices sent to customers ---- */
+    const sentNotices = () => {
+      const failed = store.notices.filter((n) => n.status === 'failed').length;
+      const states = { sent: ['is-green', 'Sent'], waiting: ['is-amber', 'Waiting'], failed: ['is-red', 'Not sent'] };
+      return `${head('Notifications', 'Emails sent to customers, and alerts sent to the shop. The last 200 are shown.', failed ? `<button type="button" class="btn btn-primary" data-action="notices-again">Send ${failed} again</button>` : '')}
+        ${table([['To'], ['Email'], ['Order', 'hide-sm'], ['State', 'hide-sm'], ['When', 'r']],
+          store.notices.map((n) => `<tr><td class="wrap"><span class="cell-main">${esc(n.to)}</span><span class="cell-sub status-sm num">${esc(n.orderId)}</span></td><td>${esc(n.what)}<span class="cell-sub status-sm">${tag(...states[n.status])}</span>${n.error ? `<span class="cell-sub">${esc(n.error)}</span>` : ''}</td><td class="hide-sm">${store.orders.some((o) => o.id === n.orderId) ? opener(`order:${n.orderId}`, n.orderId) : esc(n.orderId)}</td><td class="hide-sm">${tag(...states[n.status])}</td><td class="r num">${when(n.at)}</td></tr>`), 'Nothing has been sent yet.')}`;
+    };
     const notices = () => {
+      if (P.online) return sentNotices();
       const log = Bridge.load().outbox || [];
       return `${head('Notifications', 'What customers are told when their order moves on. This preview does not send anything: it only keeps this record.')}
         ${table([['To'], ['Message'], ['About', 'hide-sm'], ['When', 'r']],
@@ -333,23 +341,23 @@
         <label>Text, one paragraph per line<textarea name="body" rows="12" maxlength="6000" placeholder="The store shows its standard text until you write here">${esc(saved ? saved.body : '')}</textarea></label>${formEnd('Publish page')}</form>`,
       saved ? `<button type="button" class="btn" data-action="page-reset" data-id="${slug}">Use the standard text</button>` : '', true);
     };
-    app.actions['page-reset'] = (el) => {
-      P.remove('pages', el.dataset.id);
+    app.actions['page-reset'] = async (el) => {
+      await P.remove('pages', el.dataset.id);
       render();
       app.drawers.page(el.dataset.id);
       toast('The store is back to the standard text');
     };
-    app.forms.page = (form) => {
+    app.forms.page = async (form) => {
       const title = value(form, 'title');
       const body = value(form, 'body');
       if (!title || !body) throw new RangeError('Give the page a heading and some text');
-      P.save('pages', { id: form.dataset.id, title, body });
-      return 'Published. Reload the store to see it';
+      await P.save('pages', { id: form.dataset.id, title, body });
+      return P.online ? 'Published. Customers can see it now' : 'Published. Reload the store to see it';
     };
 
     /* ---- settings ---- */
     /* Saved settings come back after a reload. Delivery, pincode areas and cut-offs also reach the store. */
-    Object.assign(biz.settings, (({ tds, gstin, address }) => ({ ...(tds !== undefined && { tds }), ...(gstin !== undefined && { gstin }), ...(address !== undefined && { address }) }))(P.read().settings.main || {}));
+    Object.assign(biz.settings, (({ tds, gstin, address, alerts }) => ({ ...(alerts !== undefined && { alerts }), ...(tds !== undefined && { tds }), ...(gstin !== undefined && { gstin }), ...(address !== undefined && { address }) }))(P.read().settings.main || {}));
 
     const settings = () => {
       const s = biz.settings;
@@ -362,8 +370,10 @@
               ${textField('Serves pincodes starting with', `zones-${w.id}`, w.zones.join(', '), 'placeholder="1, 2, 3"')}${textField('Courier cut-off', `cut-${w.id}`, w.cutoff, 'maxlength="10"')}</div>`).join('')}
             <p class="hint">An order goes to the warehouse that serves its pincode, and to the next nearest if that one has run out.</p>
             <div><button type="button" class="btn" data-action="open" data-target="new-warehouse:">Add a warehouse</button></div></div>
+          ${P.online ? `<div class="section"><h3>Alerts</h3>${textField('Email the shop at', 'alerts', (s.alerts || []).join(', '), 'maxlength="400" placeholder="orders@example.com" autocomplete="off"')}
+            <p class="hint">New orders, cancellations, returns, messages and manuscripts are emailed here. Separate addresses with commas. If this is empty, they go to the owners.</p></div>` : ''}
           <div class="section"><h3>Invoices and tax</h3><div class="form-row">${textField('GSTIN', 'gstin', s.gstin, 'maxlength="15"')}${textField('Tax deducted from royalties, %', 'tds', s.tds, 'inputmode="decimal"')}</div>${textField('Registered office address', 'address', s.address, 'maxlength="200"')}</div>
-          <div class="section"><h3>Backup</h3><p class="hint">Save everything kept in this browser to a file, or restore from one.</p><button type="button" class="btn" data-action="open" data-target="backup:">Backup and restore</button></div>
+          ${P.online ? '' : `<div class="section"><h3>Backup</h3><p class="hint">Save everything kept in this browser to a file, or restore from one.</p><button type="button" class="btn" data-action="open" data-target="backup:">Backup and restore</button></div>`}
           <div class="section">${formEnd('Save settings')}</div>
         </form>`;
     };
@@ -373,26 +383,28 @@
       <div class="form-row">${textField('Serves pincodes starting with', 'zones', '', 'placeholder="7"')}${textField('Courier cut-off', 'cutoff', '2 pm', 'maxlength="10"')}</div>
       <p class="hint">A pincode’s first digit can belong to only one warehouse, so free the digit above first if another warehouse has it. Every book starts with no copies here: move stock in or receive a print run.</p>
       ${formEnd('Add warehouse')}</form>`);
-    app.forms.warehouse = (form) => {
+    app.forms.warehouse = async (form) => {
       const added = { id: value(form, 'id').toLowerCase(), city: value(form, 'city'), state: value(form, 'state'), zones: B.parseZones(value(form, 'zones')), cutoff: value(form, 'cutoff') };
       const errors = B.warehouseErrors(added, D.WAREHOUSES);
       if (errors.length) throw new RangeError(errors.join('. '));
+      if (P.online) { await P.send('POST', 'warehouses', { body: added }); return `${added.city} added. Every book has no copies there yet`; }
       const current = P.read().settings.main || { id: 'main' };
       P.save('settings', { ...current, id: 'main', extraWarehouses: [...(current.extraWarehouses || []), added] });
       P.applyAdmin(D);
       return `${added.city} added. Every book has no copies there yet`;
     };
-    app.forms.settings = (form) => {
+    app.forms.settings = async (form) => {
       const zones = Object.fromEntries(D.WAREHOUSES.map((w) => [w.id, B.parseZones(value(form, `zones-${w.id}`))]));
       const next = { shippingFee: count(form, 'shippingFee'), freeFrom: count(form, 'freeFrom'), tds: Number(value(form, 'tds') || NaN), gstin: value(form, 'gstin').toUpperCase(), address: value(form, 'address'), zones };
+      if (P.online) next.alerts = value(form, 'alerts').split(/[\s,;]+/).filter(Boolean);
       const errors = B.settingsErrors(next);
       const cutoff = Object.fromEntries(D.WAREHOUSES.map((w) => [w.id, value(form, `cut-${w.id}`)]));
       if (Object.values(cutoff).some((t) => !/^(12 noon|([1-9]|1[0-2]) (am|pm))$/.test(t))) errors.push('Write cut-off times like 2 pm or 12 noon');
       if (errors.length) throw new RangeError(errors.join('. '));
       const current = P.read().settings.main || {};
-      P.save('settings', { ...current, id: 'main', ...next, cutoff });
+      await P.save('settings', { ...current, id: 'main', ...next, cutoff });
       P.applyAdmin(D);
-      Object.assign(biz.settings, { tds: next.tds, gstin: next.gstin, address: next.address });
+      Object.assign(biz.settings, { ...(next.alerts && { alerts: next.alerts }), tds: next.tds, gstin: next.gstin, address: next.address });
       return 'Settings saved. The store uses them now';
     };
 
@@ -437,6 +449,7 @@
     };
     const gstChoice = () => {
       const all = gstMonths();
+      if (!all.length) all.push([D.TODAY.getFullYear(), D.TODAY.getMonth()]);
       const picked = all.find(([y, m]) => `${y}-${m}` === ui.gst.month) || all[0];
       return { all, year: picked[0], month: picked[1] };
     };
@@ -499,7 +512,7 @@
           <div class="section">${formEnd('Save home page')}</div>
         </form>`;
     };
-    app.forms.home = (form) => {
+    app.forms.home = async (form) => {
       const collect = (text) => {
         const found = B.matchTitles(text, D.BOOKS);
         if (found.unknown.length) throw new RangeError(`No live book is called: ${found.unknown.join(', ')}`);
@@ -510,13 +523,13 @@
       const next = { featured: value(form, 'featured'), picks, collections };
       const errors = B.homeErrors(next, D.BOOKS);
       if (errors.length) throw new RangeError(errors.join('. '));
-      P.save('home', { id: 'main', ...next });
+      await P.save('home', { id: 'main', ...next });
       return 'Saved. The store shows it now';
     };
 
     /* ---- activity history ---- */
     const when = (iso) => `${day(iso)}, ${time(iso)}`;
-    const activity = () => `${head('Activity', 'Who did what in this dashboard, newest first. The last 300 actions are kept in this browser.')}
+    const activity = () => `${head('Activity', P.online ? 'Who changed what, newest first. The last 300 are shown.' : 'Who did what in this dashboard, newest first. The last 300 actions are kept in this browser.')}
       ${table([['Who'], ['What'], ['Where', 'hide-sm'], ['When', 'r']],
         store.activity.map((a) => `<tr><td class="cell-main">${esc(a.who)}</td><td>${esc(a.what)}</td><td class="hide-sm">${esc(a.where)}</td><td class="r num">${when(a.at)}</td></tr>`), 'Nothing has been done yet.')}`;
 
@@ -549,9 +562,10 @@
     );
 
     app.EXTRA_TASKS.push(
+      () => ({ need: 'orders.manage', tone: 'is-red', title: 'Emails that were not sent', note: 'Send them again from Notifications', count: (store.notices || []).filter((n) => n.status === 'failed').length, href: '#/notices' }),
       () => ({ need: 'messages', tone: 'is-blue', title: 'Customer messages to answer', note: 'Sent from the store’s contact page', count: store.messages.filter((m) => m.status === 'new').length, href: '#/inbox' }),
       () => ({ need: 'trade', tone: 'is-amber', title: 'Trade enquiries to quote', note: 'Bookshops waiting for a price', count: biz.trade.filter((t) => t.status === 'enquiry').length, href: '#/trade' }),
-      () => ({ need: 'print', tone: 'is-blue', title: 'Print runs on the way', note: 'Receive them into stock when they arrive', count: biz.printRuns.filter((r) => r.status === 'ordered').length, href: '#/printruns' }),
+      () => ({ need: 'print', tone: 'is-blue', quiet: true, title: 'Print runs on the way', note: 'Receive them into stock when they arrive', count: biz.printRuns.filter((r) => r.status === 'ordered').length, href: '#/printruns' }),
       () => ({ need: 'submissions', tone: 'is-blue', title: 'New manuscripts', note: 'Not yet opened', count: biz.submissions.filter((s) => s.status === 'new').length, href: '#/submissions' }),
     );
   };

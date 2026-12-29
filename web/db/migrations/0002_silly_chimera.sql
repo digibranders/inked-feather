@@ -1,0 +1,1 @@
+ALTER TABLE "files" ADD COLUMN "linked" boolean DEFAULT false NOT NULL;
