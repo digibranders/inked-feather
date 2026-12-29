@@ -49,7 +49,7 @@ It also takes `rto`, `return approved`, `return rejected <reason>`, `return rece
 | `npm run db:generate` | Writes a migration after `db/schema.ts` changes |
 | `npm run staff:add -- name@example.com "Full Name" owner` | Adds a real staff member |
 
-On Vercel, each production deployment runs `db/deploy.ts` first: it updates the tables and, only if the database is completely empty, loads the demo books. Preview deployments never touch the database. After adding or changing a setting in Vercel, redeploy.
+On Vercel, each production deployment runs `db/deploy.ts` first: it updates the tables, gets the file storage ready and, only if the database is completely empty, loads the demo books. Preview deployments never touch the database. After adding or changing a setting in Vercel, redeploy.
 
 Without `DATABASE_URL` the shop still works and the admin stays shut. Emails cannot be sent from a live server until an email service is added.
 
@@ -57,7 +57,8 @@ Without `DATABASE_URL` the shop still works and the admin stays shut. Emails can
 
 - The shop loads `/catalogue.js` just after its built-in samples and replaces them with what the database holds. With no `DATABASE_URL` it shows the samples. If the database is set but cannot be reached, the shop says it will be right back. It never shows made-up prices.
 - The admin sends each change to `/api/admin/...`. Every address and the permission it needs is listed in `lib/server/admin-routes.ts`. Each change and its activity record are saved together.
-- Uploaded covers, photos and e-books are kept in `.files/` on this computer. A live server needs online storage first, and refuses uploads until then. Vercel also limits a request to 4.5 MB, so e-books must then be sent straight to that storage.
+- Uploaded covers, photos, e-books and manuscripts are kept in `.files/` on this computer. When the four `AWS_...` settings are present they are kept in Neon's file storage instead, in a private bucket named `inked-feather-files`. Connecting Neon in Vercel adds those settings, and `db/deploy.ts` makes the bucket and tests it on each production deployment. On Vercel without them, uploads are refused.
+- Vercel limits a request to 4.5 MB, so the browser sends a bigger file straight to that storage through a signed link that lasts 10 minutes (`lib/server/uploads.ts`). The server then opens the file and checks what it is before it counts. Pictures are kept near visitors by Vercel, so the storage is not asked for them on every visit.
 - E-books: `lib/server/library.ts` gives a link that works for 10 minutes, and only for the signed-in account that paid. `ebook-stamp.ts` puts the buyer's name in each copy: a last page in an EPUB, a hidden line in a PDF. After the first download the customer cannot cancel that order themselves. Staff still can.
 - A book's printed copies and its e-book can each be sold on another website instead: the shop shows "Buy on …", and checkout refuses that edition. A linked e-book needs no file.
 - Reviews show in the shop only after staff approve them. A made-up book shows its labelled samples until its first real review.

@@ -48,6 +48,30 @@
   const get = (path, query) => call('GET', query ? `${path}?${new URLSearchParams(query)}` : path);
   const post = (path, body) => call('POST', path, body);
 
+  /* The live server cannot take a request over 4.5 MB, so a bigger manuscript goes straight to the file storage first. It is
+     remembered, so a mistake elsewhere in the form does not mean sending it again. */
+  const STRAIGHT_OVER = 4 * 1000 * 1000;
+  const sentAhead = new WeakMap();
+  async function sendManuscript(form) {
+    const file = form.get('file');
+    if (!file || typeof file === 'string' || file.size <= STRAIGHT_OVER) return post('shop/manuscripts', form);
+    if (!sentAhead.has(file)) {
+      const { link } = await post('shop/manuscripts/start', { email: form.get('email'), size: file.size });
+      if (!link) return post('shop/manuscripts', form);
+      const sent = await fetch(link.url, { method: 'PUT', body: file, signal: AbortSignal.timeout(UPLOAD_MS) }).catch(() => null);
+      if (!sent || !sent.ok) throw new ApiError('offline', 'Your manuscript could not be sent. Check your internet and try again.', 0);
+      sentAhead.set(file, link.id);
+    }
+    form.delete('file');
+    form.set('upload', sentAhead.get(file));
+    try {
+      return await post('shop/manuscripts', form);
+    } catch (error) {
+      if (error.code === 'no_file') sentAhead.delete(file);
+      throw error;
+    }
+  }
+
   /* Quick checks while typing. The server checks again. */
   function normalisePhone(value) {
     const digits = String(value || '').replace(/\D/g, '');
@@ -112,7 +136,7 @@
       /* A link to the file. It works for a few minutes and for this account only. */
       download: (bookId) => post('library', { bookId }),
     },
-    manuscripts: { send: (form) => post('shop/manuscripts', form), genres: ['Fiction', 'Non-fiction', 'Poetry', 'Children', 'Something else'] },
+    manuscripts: { send: sendManuscript, genres: ['Fiction', 'Non-fiction', 'Poetry', 'Children', 'Something else'] },
     contact: { send: (message) => post('shop/contact', message), topics: MESSAGE_TOPICS },
     feedback: { send: (feedback) => post('shop/feedback', feedback), topics: FEEDBACK_TOPICS },
     stockAlerts: { ask: (details) => post('shop/stock-alerts', details) },

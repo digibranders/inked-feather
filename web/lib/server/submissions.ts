@@ -11,10 +11,10 @@ import { alertShop } from './staff-alerts.ts';
 import { ApiError } from './errors.ts';
 import { can, type StaffMember } from './staff-auth.ts';
 import { deleteFile, openFile, storeFile } from './storage.ts';
+import { MANUSCRIPT_MOST, dropUpload, openUpload, startUpload } from './uploads.ts';
 import { readZip } from './zip.ts';
 
 type Status = typeof submissions.$inferSelect['status'];
-export const MANUSCRIPT_MOST = 15 * 1024 * 1024;
 export const GENRES = ['Fiction', 'Non-fiction', 'Poetry', 'Children', 'Something else'];
 const MIME = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } as const;
 
@@ -28,11 +28,22 @@ function kindOf(file: Buffer): keyof typeof MIME | null {
 }
 
 const text = z.string().trim().catch('');
-const Script = z.object({ name: text, email: text, title: text, genre: text, words: text, synopsis: text });
+const Script = z.object({ name: text, email: text, title: text, genre: text, words: text, synopsis: text, upload: text });
 const between = (value: string, least: number, most: number): boolean => value.length >= least && value.length <= most;
 
-export async function receiveManuscript(input: unknown, file: Buffer, ip: string): Promise<{ id: string }> {
+/* A big file is sent ahead of its form. Anyone can ask, so asking is counted and limited like everything else strangers do. */
+export async function startManuscript(input: unknown, ip: string): Promise<{ id: string; url: string } | null> {
+  const { email: typed, size } = z.object({ email: text, size: z.number().catch(0) }).parse(input);
+  const email = tidyEmail(typed);
+  if (!email) refuse({ email: EMAIL_PROBLEM });
+  await database().transaction((tx) => countOnly(tx, `manuscript-file:${email}`, ip));
+  return startUpload('manuscript', size);
+}
+
+/* The file comes with the form, or was sent ahead and is named in it. One sent ahead is kept until the form is right. */
+export async function receiveManuscript(input: unknown, attached: Buffer, ip: string): Promise<{ id: string }> {
   const m = Script.parse(input);
+  const file = m.upload ? await openUpload('manuscript', m.upload) : attached;
   const email = tidyEmail(m.email);
   const words = Number(m.words.replace(/[,\s]/g, '') || Number.NaN);
   const kind = file.length > MANUSCRIPT_MOST ? null : kindOf(file);
@@ -60,6 +71,7 @@ export async function receiveManuscript(input: unknown, file: Buffer, ip: string
       await alertShop(tx, 'staff_manuscript', { subject: `New manuscript: ${m.title}`, lines: [`${m.title}, by ${m.name}`], page: 'submissions' });
       return made.id;
     });
+    if (m.upload) await dropUpload(m.upload);
     await sendWaitingNotices();
     return { id };
   } catch (error) {

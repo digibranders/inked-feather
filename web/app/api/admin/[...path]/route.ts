@@ -1,5 +1,6 @@
 import { revalidatePath } from 'next/cache';
 import { after, type NextRequest } from 'next/server';
+import { z } from 'zod';
 import { runAdmin } from '@/lib/server/admin-routes';
 import { adminState } from '@/lib/server/catalogue-state';
 import { ApiError } from '@/lib/server/errors';
@@ -9,6 +10,7 @@ import { sheetHtml, staffPapers } from '@/lib/server/invoices';
 import { queueStockAlerts } from '@/lib/server/reader-signals';
 import { gstReport, salesReport } from '@/lib/server/reports';
 import { openManuscript } from '@/lib/server/submissions';
+import { finishUpload, startUpload } from '@/lib/server/uploads';
 import { STAFF_COOKIE, api, fileAnswer, json, readBody, readBytes, signedInStaff } from '@/lib/server/http';
 import { can, staffFromToken } from '@/lib/server/staff-auth';
 
@@ -43,15 +45,22 @@ const look = api(async (request) => {
   throw new ApiError('not_found', 'There is nothing at that address.', 404);
 });
 
+const StartInput = z.object({ size: z.number() });
+const FinishInput = z.object({ id: z.string(), name: z.string().default('') });
+/* A small file is the body itself. A big one is sent straight to the storage between "start" and "finish". */
 const upload = api(async (request) => {
   const person = await signedInStaff(request);
   if (!can(person, 'books.edit')) throw new ApiError('not_allowed', 'Your role cannot do that.', 403);
   const kind = pathOf(request)[1] ?? '';
   if (!isFileKind(kind)) throw new ApiError('not_found', 'There is nothing at that address.', 404);
+  const step = pathOf(request)[2];
+  if (step === 'start') return json({ link: await startUpload(kind, StartInput.parse(await readBody(request)).size) });
+  if (step === 'finish') return json(await finishUpload(kind, FinishInput.parse(await readBody(request))));
+  if (step) throw new ApiError('not_found', 'There is nothing at that address.', 404);
   let name = '';
   try { name = decodeURIComponent(request.headers.get('x-file-name') ?? ''); } catch { /* an unreadable name is replaced by a plain one */ }
   return json(await keepUpload(kind, name, await readBytes(request, FILE_KINDS[kind])));
 });
 
-export const POST = (request: NextRequest): Promise<Response> => (pathOf(request)[0] === 'files' && pathOf(request).length === 2 ? upload(request) : change(request));
+export const POST = (request: NextRequest): Promise<Response> => (pathOf(request)[0] === 'files' && pathOf(request).length > 1 ? upload(request) : change(request));
 export { look as GET, change as PUT, change as PATCH, change as DELETE };

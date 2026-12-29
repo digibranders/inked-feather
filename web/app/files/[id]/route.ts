@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { NextRequest } from 'next/server';
 import { database } from '@/db/client';
 import { files } from '@/db/schema';
-import { STAFF_COOKIE } from '@/lib/server/http';
+import { STAFF_COOKIE, streamed } from '@/lib/server/http';
 import { can, staffFromToken } from '@/lib/server/staff-auth';
 import { openFile } from '@/lib/server/storage';
 
@@ -14,15 +14,17 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) return missing();
   try {
     const [file] = await database().select().from(files).where(eq(files.id, id));
-    if (!file) return missing();
+    if (!file || file.kind === 'upload') return missing();
     if (file.private) {
       const person = await staffFromToken(request.cookies.get(STAFF_COOKIE)?.value);
       if (!person || !can(person, 'books.edit')) return missing();
     }
-    return new Response(new Uint8Array(await openFile(file.storageKey)), {
+    return new Response(streamed(await openFile(file.storageKey)), {
       headers: {
         'Content-Type': file.mime,
         'Cache-Control': file.private ? 'private, no-store' : 'public, max-age=31536000, immutable',
+        /* Vercel keeps a copy of a picture near visitors, so the storage is asked for it once and not on every visit. */
+        ...(file.private ? {} : { 'Vercel-CDN-Cache-Control': 'public, max-age=31536000' }),
         ...(file.private ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}` } : {}),
       },
     });

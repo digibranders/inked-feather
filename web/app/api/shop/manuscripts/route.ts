@@ -1,6 +1,7 @@
 import { ApiError } from '@/lib/server/errors';
 import { addressOf, api, json, readBytes } from '@/lib/server/http';
-import { MANUSCRIPT_MOST, receiveManuscript } from '@/lib/server/submissions';
+import { receiveManuscript } from '@/lib/server/submissions';
+import { MANUSCRIPT_MOST } from '@/lib/server/uploads';
 
 const FORM_WORDS = 64 * 1024;
 

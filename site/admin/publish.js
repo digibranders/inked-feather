@@ -126,8 +126,18 @@
     settings: { main: { ...server.settings, ...(server.business || {}) } }, home: { main: server.home },
   }));
 
+  /* The live server cannot take a request over 4.5 MB, so a bigger file goes straight to the file storage. */
+  const STRAIGHT_OVER = 4 * 1000 * 1000;
   /* Sends one change. A RangeError carries a message for the person; the form shows it and nothing has been saved. */
   async function send(method, path, { body, file } = {}) {
+    if (file && file.size > STRAIGHT_OVER) {
+      const { link } = await send('POST', `${path}/start`, { body: { size: file.size } });
+      if (link) {
+        const sent = await fetch(link.url, { method: 'PUT', body: file }).catch(() => null);
+        if (!sent || !sent.ok) throw new RangeError('The file could not be sent. Nothing was saved. Check your connection and try again');
+        return send('POST', `${path}/finish`, { body: { id: link.id, name: file.name || '' } });
+      }
+    }
     let response;
     try {
       response = await fetch(`/api/admin/${path}`, {

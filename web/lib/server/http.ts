@@ -80,8 +80,21 @@ export async function readBytes(request: NextRequest, limit: number): Promise<Ui
   return new Uint8Array(Buffer.concat(parts, size));
 }
 
+/* Vercel refuses an answer over 4.5 MB unless it is sent in parts. */
+const PART = 256 * 1024;
+export function streamed(bytes: Buffer): ReadableStream<Uint8Array> {
+  let at = 0;
+  return new ReadableStream({
+    pull(controller) {
+      if (at < bytes.length) controller.enqueue(new Uint8Array(bytes.subarray(at, at + PART)));
+      at += PART;
+      if (at >= bytes.length) controller.close();
+    },
+  });
+}
+
 /* A private file to save. The browser is told never to guess at its kind or open it as a page. */
-export const fileAnswer = ({ bytes, mime, filename }: { bytes: Buffer; mime: string; filename: string }): Response => new Response(new Uint8Array(bytes), {
+export const fileAnswer = ({ bytes, mime, filename }: { bytes: Buffer; mime: string; filename: string }): Response => new Response(streamed(bytes), {
   headers: {
     'Content-Type': mime, 'Content-Length': String(bytes.length), 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
     'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
