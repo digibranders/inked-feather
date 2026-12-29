@@ -13,6 +13,10 @@ body { background: var(--canvas); color: var(--text); font: 400 .875rem/1.5 Sato
 .signin-form input { width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: 400 1rem/1 inherit; font-family: inherit; }
 .signin-form input:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .signin-form input[aria-invalid=true] { border-color: var(--red); }
+.signin-password { position: relative; display: grid; gap: 6px; }
+.signin-password input { padding-right: 64px; }
+.signin-password button { position: absolute; right: 0; bottom: 0; height: 44px; padding: 0 14px; border: 0; background: none; color: var(--blue); font: 500 .875rem/1 inherit; font-family: inherit; cursor: pointer; }
+.signin-main { font-variant-numeric: tabular-nums; }
 .signin-form .code { font-size: 1.25rem; letter-spacing: .3em; font-variant-numeric: tabular-nums; }
 .signin-card .error { color: var(--red); }
 .signin-main { height: 44px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: 500 .875rem/1 inherit; font-family: inherit; cursor: pointer; }
