@@ -58,6 +58,20 @@ test('guesses from many addresses run out as well', async () => {
   await assert.rejects(verifyStaffPassword(EMAIL, 'guess', 'one more'), { code: 'too_many' });
 });
 
+test('the wait shown is the time really left, and asking again does not make it longer', async () => {
+  for (let i = 0; i < PASSWORD_TRIES; i += 1) await assert.rejects(verifyStaffPassword(EMAIL, 'oops', 'here'), wrong);
+  const locked = () => verifyStaffPassword(EMAIL, 'oops', 'here').then(() => assert.fail('let in'), (e: { message: string; retryIn: number }) => e);
+  const first = await locked();
+  assert.ok(first.retryIn > 890 && first.retryIn <= 900, String(first.retryIn));
+  assert.match(first.message, /in 15 minutes/);
+  await database().update(signInCodes).set({ createdAt: new Date(Date.now() - 12.5 * 60_000) });
+  const later = await locked();
+  assert.ok(later.retryIn > 145 && later.retryIn <= 150, String(later.retryIn));
+  assert.match(later.message, /in 3 minutes/);
+  await database().update(signInCodes).set({ createdAt: new Date(Date.now() - 14.5 * 60_000) });
+  assert.match((await locked()).message, /in 1 minute\./);
+});
+
 test('the wait ends after 15 minutes, and signing in clears earlier mistakes', async () => {
   for (let i = 0; i < PASSWORD_TRIES; i += 1) await assert.rejects(verifyStaffPassword(EMAIL, 'oops', 'here'), wrong);
   await database().update(signInCodes).set({ createdAt: new Date(Date.now() - 16 * 60_000) });

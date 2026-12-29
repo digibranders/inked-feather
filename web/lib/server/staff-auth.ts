@@ -136,10 +136,14 @@ export async function verifyStaffPassword(email: string, password: string, ip: s
   await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${target}, 0))`);
     const since = new Date(Date.now() - PASSWORD_WAIT_MINUTES * MINUTE);
-    const [recent] = await tx.select({ all: count(), here: sql<number>`count(*) filter (where ${signInCodes.ipHash} = ${ipHash})`.mapWith(Number) })
-      .from(signInCodes).where(and(tries, gt(signInCodes.createdAt, since)));
-    if ((recent?.here ?? 0) >= PASSWORD_TRIES || (recent?.all ?? 0) >= PASSWORD_TRIES_EVERYWHERE) {
-      throw new ApiError('too_many', `Too many wrong tries. Try again in ${PASSWORD_WAIT_MINUTES} minutes.`, 429);
+    const recent = await tx.select({ at: signInCodes.createdAt, ipHash: signInCodes.ipHash }).from(signInCodes)
+      .where(and(tries, gt(signInCodes.createdAt, since))).orderBy(desc(signInCodes.createdAt));
+    /* A try is allowed again once the one that filled the limit is old enough. */
+    const filledBy = [recent.filter((r) => r.ipHash === ipHash)[PASSWORD_TRIES - 1], recent[PASSWORD_TRIES_EVERYWHERE - 1]].flatMap((r) => (r ? [r.at.getTime()] : []));
+    if (filledBy.length) {
+      const seconds = Math.max(1, Math.ceil((Math.max(...filledBy) - since.getTime()) / 1000));
+      const minutes = Math.ceil(seconds / 60);
+      throw new ApiError('too_many', `Too many wrong tries. Try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`, 429, seconds);
     }
     await tx.delete(signInCodes).where(and(tries, lt(signInCodes.createdAt, since)));
     await tx.insert(signInCodes).values({ purpose, target, ipHash, codeHash: '', expiresAt: new Date() });

@@ -3,9 +3,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 interface Problem {
+  code?: string;
   message: string;
   retryIn?: number;
 }
+
+/* 125 seconds is 2:05. */
+const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 interface Answer {
   resendIn?: number;
@@ -35,6 +39,10 @@ export default function SignInForm({ showLocalMail, withPassword, startAtSecond 
   const [email, setEmail] = useState('');
   const [step, setStep] = useState<'email' | 'code' | 'second'>(startAtSecond ? 'second' : 'email');
   const [usePassword, setUsePassword] = useState(withPassword);
+  const [showPassword, setShowPassword] = useState(false);
+  /* After too many wrong passwords: when the next try is allowed, and the seconds left until then. */
+  const [lockedUntil, setLockedUntil] = useState(0);
+  const [lockedFor, setLockedFor] = useState(0);
   const [setup, setSetup] = useState<Answer['setup']>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -52,15 +60,29 @@ export default function SignInForm({ showLocalMail, withPassword, startAtSecond 
     return () => clearTimeout(timer);
   }, [wait]);
 
+  useEffect(() => {
+    if (!lockedUntil) return undefined;
+    /* Counted from the clock, because a phone slows timers down while the page is hidden. */
+    const timer = setInterval(() => {
+      const left = Math.max(0, Math.ceil((lockedUntil - Date.now()) / 1000));
+      setLockedFor(left);
+      if (!left) { setLockedUntil(0); setError(''); }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockedUntil]);
+
   async function attempt(action: () => Promise<void>): Promise<void> {
     setBusy(true);
     setError('');
     try {
       await action();
     } catch (problem) {
-      const { message, retryIn } = problem as Problem;
+      const { code, message, retryIn } = problem as Problem;
       setError(message);
-      if (retryIn) setWait(retryIn);
+      if (retryIn && code === 'too_many') {
+        setLockedFor(retryIn);
+        setLockedUntil(Date.now() + retryIn * 1000);
+      } else if (retryIn) setWait(retryIn);
       setBusy(false);
       field.current?.focus();
     }
@@ -89,7 +111,10 @@ export default function SignInForm({ showLocalMail, withPassword, startAtSecond 
     });
   }
 
-  const describe = error ? { 'aria-invalid': true, 'aria-describedby': 'signin-error' } : {};
+  const passwordStep = step === 'email' && usePassword;
+  const locked = passwordStep && lockedFor > 0;
+  const message = locked ? 'Too many wrong tries. You can try again when the time below runs out.' : error;
+  const describe = message ? { 'aria-invalid': true, 'aria-describedby': 'signin-error' } : {};
   return (
     <div className="signin-card">
       {/* eslint-disable-next-line @next/next/no-img-element -- a small local logo gains nothing from the image service */}
@@ -115,13 +140,15 @@ export default function SignInForm({ showLocalMail, withPassword, startAtSecond 
             <input key={step} ref={field} className="code" name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...describe} />
           </label>
         )}
-        {step === 'email' && usePassword && (
-          <label>Password
-            <input type="password" name="password" autoComplete="current-password" maxLength={200} {...describe} />
-          </label>
+        {passwordStep && (
+          <div className="signin-password">
+            <label htmlFor="signin-password">Password</label>
+            <input id="signin-password" type={showPassword ? 'text' : 'password'} name="password" autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={200} {...describe} />
+            <button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-controls="signin-password" onClick={() => setShowPassword(!showPassword)}>{showPassword ? 'Hide' : 'Show'}</button>
+          </div>
         )}
-        <p id="signin-error" className="error" role="alert" hidden={!error}>{error}</p>
-        <button type="submit" className="signin-main" disabled={busy}>{step === 'email' && !usePassword ? 'Send code' : 'Sign in'}</button>
+        <p id="signin-error" className="error" role="alert" hidden={!message}>{message}</p>
+        <button type="submit" className="signin-main" disabled={busy || locked}>{locked ? `Try again in ${clock(lockedFor)}` : step === 'email' && !usePassword ? 'Send code' : 'Sign in'}</button>
         {step === 'email' && withPassword && (
           <div className="signin-links">
             <button type="button" onClick={() => { setUsePassword(!usePassword); setError(''); }}>{usePassword ? 'Email me a code instead' : 'Use a password instead'}</button>
