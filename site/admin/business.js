@@ -402,6 +402,8 @@
 
   /* ---- sample records ---- */
   function createBusiness(D, orders) {
+    /* A new shop has no books yet, so there is nothing to make samples from. */
+    if (!D.BOOKS.length) return { contracts: [], printRuns: [], trade: [], submissions: [], settings: { ...DEFAULT_SETTINGS }, notes: {}, orderCount: orders.length };
     const advances = [1500, 0, 2500, 0, 800, 0, 0, 1200];
     const contracts = D.AUTHORS.map((a, i) => ({ authorId: a.id, author: a.name, rates: { ...DEFAULT_RATES }, advance: advances[i % advances.length], payouts: [] }));
     const id = (i) => D.BOOKS[i % D.BOOKS.length].id;

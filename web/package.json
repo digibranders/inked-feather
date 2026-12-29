@@ -7,7 +7,7 @@
     "sync": "node scripts/sync-engine.mjs",
     "predev": "npm run sync",
     "dev": "next dev -p 3100",
-    "prebuild": "npm run sync",
+    "prebuild": "npm run sync && node db/deploy.ts",
     "build": "next build",
     "start": "next start -p 3100",
     "lint": "next typegen && tsc --noEmit",

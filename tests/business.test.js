@@ -102,6 +102,8 @@ test('the sample records are repeatable and roles guard the new areas', () => {
   const orders = A.createStore(D).orders;
   assert.deepEqual(B.createBusiness(D, orders), B.createBusiness(D, orders));
   assert.equal(B.createBusiness(D, orders).contracts.length, D.AUTHORS.length);
+  const empty = B.createBusiness({ ...D, BOOKS: [], AUTHORS: [] }, []);
+  assert.deepEqual([empty.contracts, empty.printRuns, empty.trade], [[], [], []], 'a new shop with no books opens too');
   assert.ok(A.can('accounts', 'royalties'));
   assert.ok(A.can('operations', 'print'));
   assert.ok(A.can('catalogue', 'submissions'));
