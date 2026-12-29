@@ -146,3 +146,152 @@ test('saved counts for a warehouse that is no longer listed are left out', () =>
   P.applyStore(D, store, null);
   assert.deepEqual(D.BOOKS[0].stock, { paperback: [1, 2], hardcover: [3, 4] });
 });
+
+test('a cover picture is judged on its shape and size', () => {
+  assert.equal(P.coverAdvice(1600, 2400), '');
+  assert.equal(P.coverAdvice(1000, 1500), '');
+  assert.match(P.coverAdvice(2400, 1600), /cropped/);
+  assert.match(P.coverAdvice(1200, 1200), /cropped/);
+  assert.match(P.coverAdvice(400, 600), /small/);
+  assert.match(P.coverAdvice(400, 900), /cropped/);
+});
+
+test('a book takes its spine and stage colours from its cover, and picks readable ink', () => {
+  const navy = P.styleFromColour([30, 60, 90]);
+  assert.match(navy.spine, /^#[0-9a-f]{6}$/);
+  assert.match(navy.stage, /^#[0-9a-f]{6}$/);
+  assert.equal(navy.ink, '#f3e7c8');
+  const cream = P.styleFromColour([240, 225, 190]);
+  assert.equal(cream.ink, '#241c14');
+  assert.notEqual(navy.stage, cream.stage);
+  /* Anything that is not a colour falls back to the plain navy. */
+  assert.equal(P.styleFromColour(null).spine, P.NEW_BOOK_STYLE.spine);
+  assert.equal(P.styleFromColour([999, 'x', -4]).spine, P.NEW_BOOK_STYLE.spine);
+});
+
+test('a saved spine colour must be a plain hex colour', () => {
+  const store = memory({ 'if-published': JSON.stringify({ books: { a: { id: 'a', spine: '#a1b2c3' }, b: { id: 'b', spine: 'red; background:url(x)' } } }) });
+  const { books } = P.read(store, null);
+  assert.equal(books.a.spine, '#a1b2c3');
+  assert.equal('spine' in books.b, false);
+});
+
+test('the framing of a cover always fills the frame, and the sliders move it within the picture', () => {
+  const covers = (r, W, H) => r.x <= 0 && r.y <= 0 && r.x + r.w >= W && r.y + r.h >= H;
+  for (const [iw, ih] of [[1600, 2400], [2400, 1600], [1200, 1200]]) {
+    for (const [zoom, panx, pany] of [[100, 0, 0], [180, -100, 100], [250, 100, -100], [100, 100, 100]]) {
+      const r = P.frameRect(iw, ih, 800, 1200, zoom, panx, pany);
+      assert.ok(covers(r, 800, 1200), `${iw}x${ih} zoom ${zoom} pan ${panx},${pany}`);
+    }
+  }
+  const middle = P.frameRect(2400, 1600, 800, 1200, 100, 0, 0);
+  assert.equal(Math.round(middle.x + middle.w / 2), 400);
+  const left = P.frameRect(2400, 1600, 800, 1200, 100, -100, 0);
+  const right = P.frameRect(2400, 1600, 800, 1200, 100, 100, 0);
+  assert.ok(left.x > right.x);
+  /* A picture that already has the right shape has nothing to move at zoom 100. */
+  assert.deepEqual(P.frameRect(1600, 2400, 800, 1200, 100, 100, 100), { x: 0, y: 0, w: 800, h: 1200 });
+  assert.ok(P.frameRect(1600, 2400, 800, 1200, 200, 0, 0).w > 800);
+});
+
+test('a book backdrop keeps only a real colour, a real picture and settings within range', () => {
+  const picture = 'data:image/jpeg;base64,/9j/4AAQ';
+  assert.equal(P.cleanStage(undefined), undefined);
+  assert.equal(P.cleanStage({ color: '', image: '', scale: 100, x: 0, y: 0 }), undefined);
+  assert.deepEqual(P.cleanStage({ color: '#aabbcc', image: picture, scale: 120, x: 10, y: -5 }), { color: '#aabbcc', image: picture, scale: 120, x: 10, y: -5 });
+  assert.deepEqual(P.cleanStage({ color: 'red; x:y', image: 'http://elsewhere/x.png', scale: 900, x: -900, y: 'up' }), { color: '', image: '', scale: 140, x: -60, y: 0 });
+  assert.deepEqual(P.cleanStage({ scale: 10 }), { color: '', image: '', scale: 60, x: 0, y: 0 });
+});
+
+test('a saved backdrop is cleaned when it is read back, and the colour of a book follows it', () => {
+  const stage = { color: '#102030', image: '', scale: 90, x: 0, y: 0 };
+  const store = memory({ 'if-published': JSON.stringify({ books: { a: { id: 'a', stage }, b: { id: 'b', stage: { color: 'bad', scale: 100 } } } }) });
+  const { books } = P.read(store, null);
+  assert.deepEqual(books.a.stage, stage);
+  assert.equal('stage' in books.b, false);
+  const Covers = { style: () => null, photo: () => null };
+  P.applyArtwork({}, Covers, {}, store);
+  assert.equal(Covers.style('a').stage, '#102030');
+  assert.equal(Covers.layout('a').scale, 90);
+  assert.equal(Covers.layout('b'), null);
+});
+
+test('zooming out shows the whole picture, centred, with room around it', () => {
+  const r = P.frameRect(2400, 1600, 800, 1200, 50, 0, 0);
+  assert.deepEqual([r.w, r.h], [900, 600]);
+  assert.deepEqual([r.x, r.y], [-50, 300]);
+  const small = P.frameRect(2400, 1600, 800, 1200, 66, 100, -100);
+  assert.ok(small.w < 1200 && small.h < 1200);
+  /* Panning only matters when the picture is bigger than the frame in that direction. */
+  assert.equal(P.frameRect(1600, 2400, 800, 1200, 50, 100, 100).x, 200);
+});
+
+test('an e-book is described by the file the publisher uploaded, or by both formats until there is one', () => {
+  const store = memory();
+  assert.deepEqual(P.ebookKinds('a-book', store), ['EPUB', 'PDF']);
+  P.saveEbook('a-book', { name: 'a-book.epub', mime: 'application/epub+zip', size: 10, data: 'data:application/epub+zip;base64,UEs=' }, store);
+  assert.deepEqual(P.ebookKinds('a-book', store), ['EPUB']);
+  P.saveEbook('a-book', { name: 'A Book.PDF', mime: 'application/pdf', size: 10, data: 'data:application/pdf;base64,JVBERg==' }, store);
+  assert.deepEqual(P.ebookKinds('a-book', store), ['PDF']);
+});
+
+test('a cover or backdrop may be a picture kept on the server, but only at this site\'s own address', () => {
+  const books = { a: { id: 'a', cover: '/api/files/cover/tiffin?v=123', stage: { image: '/api/files/backdrop/tiffin?v=9', scale: 90 } },
+    b: { id: 'b', cover: 'http://elsewhere.example/x.jpg' }, c: { id: 'c', cover: '/api/files/cover/../x' }, d: { id: 'd', cover: '/api/files/ebook/tiffin' } };
+  const saved = P.read(memory({ 'if-published': JSON.stringify({ books }) }), null).books;
+  assert.equal(saved.a.cover, '/api/files/cover/tiffin?v=123');
+  assert.equal(saved.a.stage.image, '/api/files/backdrop/tiffin?v=9');
+  for (const id of ['b', 'c', 'd']) assert.equal('cover' in saved[id], false, id);
+});
+
+test('an e-book kept on the server is found by its address, and the size limit depends on where it is kept', () => {
+  const store = memory();
+  P.saveEbook('a-book', { name: 'a-book.epub', mime: 'application/epub+zip', size: 5000000, url: '/api/files/ebook/a-book?v=5' }, store);
+  assert.equal(P.ebookFile('a-book', store).url, '/api/files/ebook/a-book?v=5');
+  P.saveEbook('other', { name: 'o.epub', mime: 'application/epub+zip', size: 5, url: 'https://elsewhere.example/o.epub' }, store);
+  assert.equal(P.ebookFile('other', store), null);
+  assert.deepEqual(P.ebookErrors({ name: 'big.epub', size: 5 * 1024 * 1024 }), ['The file must be under 2 MB in this preview']);
+  assert.deepEqual(P.ebookErrors({ name: 'big.epub', size: 5 * 1024 * 1024 }, 50 * 1024 * 1024), []);
+  assert.deepEqual(P.ebookErrors({ name: 'big.epub', size: 60 * 1024 * 1024 }, 50 * 1024 * 1024), ['The file must be under 50 MB']);
+});
+
+test('the spine takes the most characteristic colour of a cover, not the muddy average', () => {
+  const pixels = (...blocks) => Uint8ClampedArray.from(blocks.flatMap(([count, r, g, b]) => Array.from({ length: count }, () => [r, g, b, 255]).flat()));
+  const [r, g, b] = P.dominantColour(pixels([60, 200, 40, 30], [30, 90, 85, 80], [10, 245, 240, 230]));
+  assert.ok(r > 150 && g < 90 && b < 90, `${r},${g},${b}`);
+  /* Blue sky on a brown cover: the blue wins because it is the stronger colour. */
+  const sky = P.dominantColour(pixels([40, 70, 130, 200], [60, 90, 70, 50]));
+  assert.ok(sky[2] > sky[0], sky.join());
+  /* A grey cover has no characteristic colour, so its average is used. */
+  const grey = P.dominantColour(pixels([50, 100, 100, 100], [50, 140, 140, 140]));
+  assert.deepEqual(grey.map(Math.round), [120, 120, 120]);
+  assert.deepEqual(P.dominantColour(new Uint8ClampedArray(0)), null);
+});
+
+test('a spine keeps the hue of its cover but is a deep, rich cloth colour', () => {
+  const hsv = ([r, g, b]) => {
+    const max = Math.max(r, g, b); const min = Math.min(r, g, b); const d = max - min;
+    const h = !d ? 0 : max === r ? (((g - b) / d) % 6) * 60 : max === g ? ((b - r) / d + 2) * 60 : ((r - g) / d + 4) * 60;
+    return { h: (h + 360) % 360, s: max ? d / max : 0, v: max / 255 };
+  };
+  for (const rgb of [[120, 100, 60], [110, 170, 215], [200, 60, 40], [90, 120, 80]]) {
+    const before = hsv(rgb);
+    const after = hsv(P.clothColour(rgb));
+    assert.ok(Math.abs(after.h - before.h) < 4, `hue ${rgb}`);
+    assert.ok(after.s >= 0.42 && after.s <= 0.86, `saturation ${rgb} ${after.s}`);
+    assert.ok(after.v >= 0.3 && after.v <= 0.64, `value ${rgb} ${after.v}`);
+  }
+  const grey = P.clothColour([140, 140, 140]);
+  assert.ok(Math.max(...grey) - Math.min(...grey) < 3);
+  assert.equal(P.clothColour(null), null);
+});
+
+test('a saved link to another website is kept only when it is a real web address', () => {
+  const store = memory({ 'if-published': JSON.stringify({ books: {
+    a: { id: 'a', sales: { print: { url: 'https://www.amazon.in/dp/1', label: 'Amazon' }, ebook: { url: 'javascript:alert(1)' } } },
+    b: { id: 'b', sales: { ebook: { url: 'ftp://x.example/1' } } }, c: { id: 'c', sales: 'nonsense' } } }) });
+  const { books } = P.read(store, null);
+  assert.deepEqual(books.a.sales, { print: { url: 'https://www.amazon.in/dp/1', label: 'Amazon' } });
+  assert.equal('sales' in books.b, false);
+  assert.equal('sales' in books.c, false);
+});

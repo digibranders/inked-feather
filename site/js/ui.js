@@ -22,7 +22,7 @@
       const raw = JSON.parse(localStorage.getItem('if-basket') || '{}');
       const cart = Array.isArray(raw.cart) ? raw.cart.filter((l) => {
         const b = D.bookById(l && l.bookId);
-        return b && b.status !== 'draft' && b.prices[l.format] && Number.isInteger(l.qty) && l.qty > 0 && l.qty <= 10;
+        return b && b.status !== 'draft' && b.prices[l.format] && !D.outsideSale(b, l.format) && Number.isInteger(l.qty) && l.qty > 0 && l.qty <= 10;
       }).map(({ bookId, format, qty, selected }) => (selected === false ? { bookId, format, qty, selected } : { bookId, format, qty })) : [];
       return { cart, coupon: typeof raw.coupon === 'string' ? raw.coupon : '', pincode: D.isPincode(raw.pincode || '') ? raw.pincode : '' };
     } catch { return { cart: [], coupon: '', pincode: '' }; }
@@ -35,6 +35,8 @@
     pincode: basket.pincode,
     coupon: basket.coupon,
     session: { phone: '', email: '' },
+    /* What was typed in the sign-in box, so checkout does not ask for it again. Kept until the tab is closed. */
+    typedContact: { phone: '', email: '' },
     feedback: {}, // bookId -> ratings and reviews from the API
     eligibility: {}, // bookId -> may this person review it
     myOrders: null, // null until loaded; needs a phone sign-in
@@ -43,6 +45,8 @@
     orders: [],
     filters: { genre: 'All', format: 'all', genres: [], formats: [], authors: [], sort: 'new', query: '', free: false },
     reviews: { rating: 'all', sort: 'helpful' },
+    booksShown: 0, // how far down the book list the reader has asked to see
+    booksFor: '', // the filters that number belongs to
   };
 
   const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -115,8 +119,9 @@
   const fromPrice = (book) => Math.min(...Object.values(book.prices));
   const rating = (book) => {
     const feedback = D.reviewData(book);
+    if (!feedback.ratingCount) return '<span class="rating-line is-none"><span class="rating-count">No ratings yet</span></span>';
     const average = feedback.average.toFixed(1);
-    return `<span class="rating-line" aria-label="${feedback.isDemo ? 'Demo ' : ''}rating ${average} out of 5, ${feedback.ratingCount} ratings">
+    return `<span class="rating-line" aria-label="${feedback.isDemo ? 'Demo ' : ''}rating ${average} out of 5, ${feedback.ratingCount} ${feedback.ratingCount === 1 ? 'rating' : 'ratings'}">
       <span class="rating-stars" style="--rating-fill:${feedback.average / 5 * 100}%" aria-hidden="true">★★★★★</span>
       <strong>${average}</strong><span class="rating-count">(${feedback.ratingCount})</span></span>`;
   };
@@ -193,5 +198,13 @@
   };
   const genreIcon = (genre) => (GENRE_ICONS[genre] ? `<span class="genre-icon">${GENRE_ICONS[genre]}</span>` : '');
 
-  root.IFUI = { persist, chosen, state, esc, face, money, dayText, icon, editGlyph, cover, volume, bookCard, rating, openSheet, closeSheet, toast, genreIcon };
+  /* The shops' own logos, drawn here so nothing is fetched from them. Amazon: Font Awesome Free (CC BY 4.0).
+     Flipkart: Simple Icons (CC0). Both names and logos belong to their owners. */
+  const SHOP_MARKS = {
+    amazon: ['0 0 448 512', 'M257.7 162.7c-48.7 1.8-169.5 15.5-169.5 117.5 0 109.5 138.3 114 183.5 43.2 6.5 10.2 35.4 37.5 45.3 46.8l56.8-56s-32.3-25.3-32.3-52.8l0-147.1C341.5 89 317 32 229.2 32 141.2 32 94.5 87 94.5 136.3l73.5 6.8c16.3-49.5 54.2-49.5 54.2-49.5 40.7-.1 35.5 29.8 35.5 69.1zm0 86.8c0 80-84.2 68-84.2 17.2 0-47.2 50.5-56.7 84.2-57.8l0 40.6zM393.7 413c-7.7 10-70 67-174.5 67S34.7 408.5 10.2 379c-6.8-7.7 1-11.3 5.5-8.3 73.3 44.5 187.8 117.8 372.5 30.3 7.5-3.7 13.3 2 5.5 12zm39.8 2.2c-6.5 15.8-16 26.8-21.2 31-5.5 4.5-9.5 2.7-6.5-3.8s19.3-46.5 12.7-55c-6.5-8.3-37-4.3-48-3.2-10.8 1-13 2-14-.3-2.3-5.7 21.7-15.5 37.5-17.5 15.7-1.8 41-.8 46 5.7 3.7 5.1 0 27.1-6.5 43.1z'],
+    flipkart: ['0 0 24 24', 'M3.833 1.333a.993.993 0 0 0-.333.061V1c0-.551.449-1 1-1h14.667c.551 0 1 .449 1 1v.333H3.833zm17.334 2.334H2.833c-.551 0-1 .449-1 1V23c0 .551.449 1 1 1h7.3l1.098-5.645h-2.24c-.051 0-5.158-.241-5.158-.241l4.639-.327-.078-.366-1.978-.285 1.882-.158-.124-.449-3.075-.467s3.341-.373 3.392-.373h3.232l.247-1.331c.289-1.616.945-2.807 1.973-3.693 1.033-.892 2.344-1.332 3.937-1.332.643 0 1.053.151 1.231.463.118.186.201.516.279.859.074.352.14.671.095.903-.057.345-.461.465-1.197.465h-.253c-1.327 0-2.134.763-2.405 2.31l-.243 1.355h1.54c.574 0 .781.402.622 1.306-.17.941-.539 1.36-1.111 1.36H14.9L13.804 24h7.362c.551 0 1-.449 1-1V4.667a1 1 0 0 0-.999-1zM20.5 2.333A.334.334 0 0 0 20.167 2H3.833a.334.334 0 0 0-.333.333V3h17v-.667z'],
+  };
+  const shopMark = (shop) => (SHOP_MARKS[shop] ? `<svg class="shop-mark" viewBox="${SHOP_MARKS[shop][0]}" aria-hidden="true" focusable="false"><path fill="currentColor" d="${SHOP_MARKS[shop][1]}"/></svg>` : '');
+
+  root.IFUI = { shopMark, persist, chosen, state, esc, face, money, dayText, icon, editGlyph, cover, volume, bookCard, rating, openSheet, closeSheet, toast, genreIcon };
 })(window);

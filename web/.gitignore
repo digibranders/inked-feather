@@ -10,3 +10,9 @@ public/admin
 shell
 tsconfig.tsbuildinfo
 AGENTS.md
+# Settings and messages kept on this computer only
+.env*.local
+.mail
+# The admin's files, copied from ../site and served only to signed-in staff
+admin-files
+.files

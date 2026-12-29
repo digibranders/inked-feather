@@ -95,7 +95,7 @@ test('a return moves from requested to refunded, and no further', async () => {
 test('cash on delivery refunds are sent to a UPI ID or bank account, not the original payment', async () => {
   const placed = await api.checkout({ lines: paper, contact, address, paymentMethod: 'COD' });
   for (let i = 0; i < 3; i += 1) await api.orders.advance(placed.orderId);
-  const made = await api.returns.request({ orderId: placed.orderId, bookId: 'salt-road', reason: 'damaged' });
+  const made = await api.returns.request({ orderId: placed.orderId, bookId: 'salt-road', reason: 'damaged', refundTo: { kind: 'upi', upi: 'asha@okaxis' } });
   assert.equal(made.refund.to, 'upi_or_bank');
 });
 
@@ -139,4 +139,15 @@ test('another customer sees none of it', async () => {
   await api.auth.verify({ phone: '9123456780', code: api.DEMO_OTP });
   assert.deepEqual(await api.library.list(), []);
   await rejects(api.library.download('attar'), 'not_owned');
+});
+
+test('a cash order asks where to send the refund, and shows it partly hidden', async () => {
+  await signIn();
+  const { orderId } = await api.checkout({ lines: paper, contact, address, paymentMethod: 'COD' });
+  for (let i = 0; i < 3; i += 1) await api.orders.advance(orderId);
+  const ask = { orderId, bookId: 'salt-road', reason: 'damaged' };
+  await assert.rejects(api.returns.request(ask), (e) => Boolean(e.fields.upi));
+  await assert.rejects(api.returns.request({ ...ask, refundTo: { kind: 'bank', name: 'A', account: '12', ifsc: 'x' } }), (e) => Object.keys(e.fields).length === 3);
+  const made = await api.returns.request({ ...ask, refundTo: { kind: 'upi', upi: 'asha.rao@okaxis' } });
+  assert.equal(made.refund.where, 'UPI ID as***@okaxis');
 });

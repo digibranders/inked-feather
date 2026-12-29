@@ -1,0 +1,1 @@
+ALTER TABLE "books" ADD COLUMN "sales" jsonb DEFAULT '{}'::jsonb NOT NULL;

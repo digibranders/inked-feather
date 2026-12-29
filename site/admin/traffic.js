@@ -250,6 +250,7 @@
 
     const notice = (title, inside) => `<section class="panel wa-notice"><h2>${title}</h2>${inside}</section>`;
     function bodyHtml() {
+      if (problem === 'signin' && root.IFServer) return notice('Please sign in again', '<p><a class="btn btn-primary" href="/staff/sign-in">Sign in</a></p>');
       if (problem === 'signin') {
         return notice('Enter the analytics password', `<p>The figures are kept on the server. The password is in the file server/.env.</p>
           <form class="wa-signin" data-form="signin-analytics"><label class="field"><input type="password" name="password" autocomplete="current-password" aria-label="Analytics password" required></label>

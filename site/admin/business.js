@@ -22,8 +22,9 @@
   };
 
   /* ---- what was actually sold ---- */
-  /* The order discount is shared across lines by value, the last taking the rounding, as on the invoice. */
+  /* Orders from the real server say what each line's discount is. Sample orders share it by value, the last line taking the rounding. */
   function netLines(order) {
+    if (order.lines.every((l) => Number.isFinite(l.discount))) return order.lines.map((l) => ({ ...l, value: l.unit * l.qty - l.discount }));
     let left = order.discount || 0;
     return order.lines.map((line, i) => {
       const gross = line.unit * line.qty;
@@ -332,7 +333,7 @@
       if (!authors.some((a) => a.name === book.author)) problems.push(`There is no author called "${book.author}". Add the author first`);
       if (title) problems.push(...bookErrors(book));
       if (problems.length) { plan.rejected.push({ line, row, problems: [...new Set(problems)] }); return; }
-      if (!found) { plan.create.push({ ...book, id: slugOf(title), seed: 0, status: 'draft' }); return; }
+      if (!found) { plan.create.push({ ...book, id: slugOf(title), seed: 0, added: true, status: 'draft' }); return; }
       if (JSON.stringify(found) === JSON.stringify(book)) plan.unchanged += 1; else plan.update.push({ before: found, book });
     });
     return plan;

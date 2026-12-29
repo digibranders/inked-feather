@@ -45,5 +45,39 @@
     plus: '<path d="M12 5v14M5 12h14"/>',
   };
   const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${PATHS[name] || ''}</svg>`;
-  root.IFIcons = { PATHS, icon };
+  /* The second colour of the sidebar icons: a filled part behind the outline, or for icons made only of lines, some of the lines. */
+  const TONES = {
+    grid: { fill: 'M4 3h5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM15 12h5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z' },
+    trend: { fill: 'M6 12 9 3l4.5 13.5L15 21l3-9z' },
+    library: { fill: 'M4 8h4v12H4zM12 6h4l4 14h-8z' },
+    window: { fill: 'M4 4h16a2 2 0 0 1 2 2v3H2V6a2 2 0 0 1 2-2z' },
+    external: { line: 'M15 3h6v6M10 14 21 3' },
+    home: { fill: 'M9 21v-8a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v8z' },
+    orders: { fill: 'm12 12 8.7-5c.2.3.3.6.3 1v8a2 2 0 0 1-1 1.7l-7 4a2 2 0 0 1-1 .3z' },
+    payments: { fill: 'M2 10h20v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z' },
+    trade: { fill: 'M4.5 4h15L21 9v.5a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0V9z' },
+    offers: { fill: 'M12.6 2.6a2 2 0 0 0-1.4-.6H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z' },
+    reviews: { fill: 'M12 2v16.3a2.1 2.1 0 0 0-1 .3L6.4 21a.5.5 0 0 1-.8-.6l.9-5.1a2.1 2.1 0 0 0-.6-1.9L2.2 9.8a.5.5 0 0 1 .3-.9l5.2-.8A2.1 2.1 0 0 0 9.2 7l2.3-4.7A.5.5 0 0 1 12 2z' },
+    customers: { fill: 'M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2z' },
+    books: { fill: 'M12 7a4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3z' },
+    stock: { fill: 'M6 10h12v12H6z' },
+    print: { fill: 'M7 14h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z' },
+    authors: { fill: 'M12.7 19a2 2 0 0 0 1.4-.6l6.1-6.2a6 6 0 0 0-8.5-8.5L5.6 9.9A2 2 0 0 0 5 11.3V18a1 1 0 0 0 1 1z' },
+    submissions: { fill: 'M2 12h6l2 3h4l2-3h6v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z' },
+    reports: { line: 'M18 17V9M13 17V5M8 17v-3' },
+    royalties: { line: 'M6 3h12M6 8h12' },
+    staff: { fill: 'M12 2v20a1 1 0 0 1-.3 0C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.2-2.7A1.2 1.2 0 0 1 12 2z' },
+    pages: { fill: 'M4 11h16v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z' },
+    settings: { line: 'M14 2v4M8 10v4M16 18v4' },
+    mail: { fill: 'M4 4h16a2 2 0 0 1 2 2v1l-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7V6a2 2 0 0 1 2-2z' },
+    receipt: { fill: 'M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z' },
+    history: { line: 'M12 7v5l4 2' },
+    bell: { fill: 'M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326' },
+    search: { fill: 'M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0z' },
+  };
+  const twoTone = (name) => {
+    const { fill, line } = TONES[name] || {};
+    return `<svg class="icon two-tone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${fill ? `<path class="tone-fill" d="${fill}"/>` : ''}${PATHS[name] || ''}${line ? `<path class="tone-line" d="${line}"/>` : ''}</svg>`;
+  };
+  root.IFIcons = { PATHS, TONES, icon, twoTone };
 })(window);

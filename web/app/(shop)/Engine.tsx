@@ -28,6 +28,8 @@ export default function Engine({ scripts }: Props): null {
     })().catch((error: unknown) => {
       console.error(error);
       host[flag] = false;
+      const main = document.getElementById('main');
+      if (main && !main.childElementCount) main.innerHTML = '<div class="wrap page narrow"><h1>We will be right back</h1><p>The shop could not load just now. Please wait a moment and refresh the page.</p></div>';
     });
   }, [scripts]);
 

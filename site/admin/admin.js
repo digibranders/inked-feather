@@ -7,18 +7,41 @@
   const store = A.createStore(D);
   /* Roles the owner made earlier come back, so a reload does not lose them. */
   const ROLES_KEY = 'if-roles';
-  try { (JSON.parse(localStorage.getItem(ROLES_KEY)) || []).forEach((r) => A.defineRole(r)); } catch { /* damaged or missing: only the built in roles */ }
+  if (!P.online) try { (JSON.parse(localStorage.getItem(ROLES_KEY)) || []).forEach((r) => A.defineRole(r)); } catch { /* damaged or missing: only the built in roles */ }
   const saveRoles = () => {
+    if (P.online) return;
     const custom = Object.entries(A.ROLES).filter(([, r]) => r.custom).map(([key, r]) => ({ label: r.label, permissions: A.PERMISSIONS[key] }));
     try { localStorage.setItem(ROLES_KEY, JSON.stringify(custom)); } catch { /* full storage: the roles last for this visit */ }
   };
   /* Saved edits go on top after the sample orders are made, so past orders do not change. */
   P.applyAdmin(D);
+  /* On the real server the team, roles, codes and history are its own. The sample ones are replaced now and after every save. */
+  function takeFromServer() {
+    const from = window.IFServer;
+    Object.keys(A.ROLES).filter((key) => A.ROLES[key].custom).forEach((key) => { delete A.ROLES[key]; delete A.PERMISSIONS[key]; });
+    from.roles.filter((r) => r.custom).forEach((r) => {
+      const names = A.PERMISSION_LABELS.filter(([id]) => r.permissions.includes(id)).map(([, text]) => text.toLowerCase());
+      A.ROLES[r.key] = { label: r.label, does: names.join(', ').replace(/^./, (c) => c.toUpperCase()), custom: true };
+      A.PERMISSIONS[r.key] = [...r.permissions];
+    });
+    store.staff.splice(0, store.staff.length, ...from.staff.map((p) => ({ ...p })));
+    store.activity = from.activity.map((a) => ({ ...a }));
+    store.orders.splice(0, store.orders.length, ...from.orders);
+    store.notices = from.notices;
+    store.reviews.splice(0, store.reviews.length, ...from.reviews);
+    Object.assign(store, { messages: from.messages, newsletter: from.newsletter, customers: from.customers, searches: from.searches, wanted: from.wanted, royalties: from.royalties, printRuns: from.printRuns, trade: from.trade, submissions: from.submissions });
+    store.offers.splice(0, store.offers.length, ...from.offers.map((o) => ({
+      ...o, detail: P.describeOffer(o).detail, ends: o.endsOn ? new Date(`${o.endsOn}T00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'No end date',
+    })));
+  }
+  if (P.online) takeFromServer();
   const $ = (selector, scope = document) => scope.querySelector(selector);
 
   /* ---- the store's side of things: orders, returns, reviews and messages kept in the same browser ---- */
   const Bridge = window.IFBridge;
   function pullLive() {
+    /* On the real server all of this comes from the database, not from this browser. */
+    if (P.online) return;
     const db = Bridge.load();
     Bridge.syncIn(store.orders, db);
     store.reviews.splice(0, store.reviews.length, ...Bridge.reviewsFrom(db), ...store.reviews.filter((r) => r.source !== 'store'));
@@ -31,10 +54,10 @@
     if (Bridge.writeBack(db, store.orders) || notified) Bridge.save(db);
     P.saveStock(D);
   }
-  store.messages = [];
+  if (!P.online) store.messages = [];
   pullLive();
   /* Codes saved from here earlier come back, and sample codes stay samples. */
-  Object.values(P.read().offers).forEach((saved) => {
+  if (!P.online) Object.values(P.read().offers).forEach((saved) => {
     const at = store.offers.findIndex((o) => o.code === saved.code);
     const record = { code: saved.code, kind: saved.kind || 'percent', amount: saved.amount || 0, minOrder: saved.minOrder || 0, subject: saved.subject || '', detail: P.describeOffer(saved).detail, used: 0, ends: saved.endsOn ? new Date(`${saved.endsOn}T00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'No end date', active: saved.active, rate: saved.rate, endsOn: saved.endsOn };
     record.promote = Boolean(saved.promote);
@@ -49,13 +72,15 @@
   const sameDay = (iso, date) => new Date(iso).toDateString() === date.toDateString();
   const warehouse = (id) => (id ? D.warehouseById(id) : null);
 
-  const { icon } = window.IFIcons;
+  const { icon, twoTone } = window.IFIcons;
 
   const STATUS = {
     pending_payment: ['Awaiting payment', ''], paid: ['To pack', 'is-amber'], packed: ['Packed', 'is-blue'], shipped: ['Shipped', 'is-blue'],
     delivered: ['Delivered', 'is-green'], cancelled: ['Cancelled', ''], return_requested: ['Return requested', 'is-red'], refunded: ['Refunded', ''],
     return_approved: ['Return approved', 'is-blue'], return_received: ['Back, refund due', 'is-amber'], rto: ['Coming back', 'is-red'],
   };
+  /* The real server hears of a failed delivery once the parcel is back. */
+  if (P.online) STATUS.rto = ['Came back', ''];
   const statusTag = (status) => `<span class="status"><span class="dot ${STATUS[status][1]}"></span>${STATUS[status][0]}</span>`;
 
   /* An uploaded cover is a data URL; catalogue covers sit beside the storefront. */
@@ -69,6 +94,23 @@
     const src = coverSrc(bookId);
     return src ? `<img class="thumb" src="${esc(src)}" alt="" loading="lazy" decoding="async">` : '<span class="thumb" aria-hidden="true"></span>';
   };
+  /* The real logos of couriers and ways to pay. A card payment does not say which network it was, so it shows the three that are accepted. */
+  const COURIER_LOGO = {
+    'Delhivery': '../assets/couriers/delhivery.webp', 'Blue Dart': '../assets/couriers/blue-dart.svg',
+    'India Post': '../assets/couriers/india-post.webp', 'Shiprocket': '../assets/couriers/shiprocket.svg',
+  };
+  const PAY_LOGOS = {
+    'UPI': ['../assets/pay/upi.svg'], 'Card': ['../assets/pay/visa.svg', '../assets/pay/mastercard.svg', '../assets/pay/rupay.svg'],
+    'Cash on delivery': ['../assets/pay/cod.png'],
+  };
+  const withLogos = (name, logos) => `<span class="branded">${logos.map((src) => `<img src="${src}" alt="">`).join('')}<span>${esc(name)}</span></span>`;
+  /* The logo stands in for the courier's name. One we have no logo for shows its name. */
+  const courierName = (name) => (COURIER_LOGO[name] ? `<span class="branded" title="${esc(name)}"><img src="${COURIER_LOGO[name]}" alt="${esc(name)}"></span>` : esc(name));
+  /* The UPI and card logos already say what they are, so the name is only kept for screen readers and on hover. */
+  const payName = (name) => (name === 'UPI' || name === 'Card'
+    ? `<span class="branded" title="${name}">${PAY_LOGOS[name].map((src) => `<img src="${src}" alt="">`).join('')}<span class="sr-only">${name}</span></span>`
+    : withLogos(name, PAY_LOGOS[name] || []));
+  const courierOptions = () => A.COURIERS.map((c) => `<option${COURIER_LOGO[c] ? ` data-logo="${COURIER_LOGO[c]}"` : ''}>${c}</option>`).join('');
   const initials = (name) => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
   const photoSrc = (author) => author.photo || (author.added ? '' : `../assets/authors/${author.id}.webp`);
   const face = (author) => (photoSrc(author) ? `<img class="face" src="${esc(photoSrc(author))}" alt="" width="32" height="32" loading="lazy">`
@@ -86,7 +128,13 @@
   const DEMO_CODE = '123456';
   /* The second step stands in for an authenticator app. */
   const SECOND_CODE = '654321';
-  let me = store.staff.find((p) => p.id === remembered.get() && p.active) || null;
+  /* On the real server, session.js says who signed in and there are no sample sign-ins. Without a server this is the design preview. */
+  const server = window.IFSession || null;
+  const meFromServer = () => ({ ...server, active: true, ...(store.staff.find((p) => p.id === server.id) || {}) });
+  let me = server ? meFromServer() : store.staff.find((p) => p.id === remembered.get() && p.active) || null;
+  const leave = () => fetch('/api/staff/session', { method: 'DELETE' })
+    .then((response) => { if (!response.ok) throw new Error(`Sign out answered ${response.status}`); window.location.assign('/staff/sign-in'); })
+    .catch(() => toast('You are still signed in. Check your connection and try again.'));
   /* Where each person lands: authors have no overview, only their own books. */
   const landing = () => (me && me.role === 'author' ? 'mine' : 'overview');
   const allowed = (permission) => Boolean(me) && (!permission || A.can(me.role, permission));
@@ -197,6 +245,31 @@
     if (!event.target.closest('.account') || event.target.closest('[role=menuitem]')) closeAccount();
   });
 
+  /* ---- the bell: what is waiting, from any page ---- */
+  const bellButton = $('#bell-btn');
+  const bellPanel = $('#bell-panel');
+  function renderBell() {
+    const tasks = waiting();
+    const n = tasks.filter((t) => !t.quiet).reduce((sum, t) => sum + t.count, 0);
+    bellButton.innerHTML = `${icon('bell')}${n ? `<span class="bell-count num" aria-hidden="true">${n > 99 ? '99+' : n}</span>` : ''}`;
+    bellButton.setAttribute('aria-label', n ? `Notifications, ${n} waiting` : 'Notifications, nothing waiting');
+    bellPanel.innerHTML = `<h2>Needs attention</h2><ul class="todo">${taskList(tasks)}</ul>`;
+  }
+  function closeBell(returnFocus = false) {
+    if (bellPanel.hidden) return;
+    bellPanel.hidden = true;
+    bellButton.setAttribute('aria-expanded', 'false');
+    if (returnFocus) bellButton.focus();
+  }
+  function toggleBell() {
+    if (!bellPanel.hidden) { closeBell(); return; }
+    bellPanel.hidden = false;
+    bellButton.setAttribute('aria-expanded', 'true');
+  }
+  $('.bell').addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); closeBell(true); } });
+  $('.bell').addEventListener('focusout', (event) => { if (event.relatedTarget && !$('.bell').contains(event.relatedTarget)) closeBell(); });
+  document.addEventListener('click', (event) => { if (!event.target.closest('.bell') || event.target.closest('#bell-panel a')) closeBell(); });
+
   /* ---- closing the main sidebar ---- */
   const SIDE_KEY = 'if-admin-side-closed';
   let sideClosed = false;
@@ -219,16 +292,18 @@
   }
 
   /* ---- overview ---- */
+  /* Small amounts in full, thousands shortened: ₹250, ₹2.5k. */
+  const axisMoney = (rupees) => (rupees < 1000 ? `₹${Math.round(rupees)}` : `₹${Number((rupees / 1000).toFixed(1))}k`);
   function chart() {
     const days = lastDays(30);
-    const max = Math.max(...days.map((d) => d.revenue), 1);
+    const max = Math.max(...days.map((d) => d.revenue), 100);
     const step = 10 ** (String(Math.round(max)).length - 1);
     const top = Math.ceil(max / step) * step;
     const W = 720; const H = 200; const left = 44; const bottom = 20;
     const slot = (W - left) / days.length;
     const y = (v) => (H - bottom) - (v / top) * (H - bottom - 8);
     const grid = [0, 0.5, 1].map((f) => `<line class="grid-line" x1="${left}" x2="${W}" y1="${y(top * f)}" y2="${y(top * f)}"/>
-      <text class="axis" x="${left - 8}" y="${y(top * f) + 4}" text-anchor="end">${f ? `₹${Math.round((top * f) / 1000)}k` : '0'}</text>`).join('');
+      <text class="axis" x="${left - 8}" y="${y(top * f) + 4}" text-anchor="end">${f ? axisMoney(top * f) : '0'}</text>`).join('');
     const cols = days.map((d, i) => `<g data-chart="${day(d.date)}|${money(d.revenue)}|${plural(d.orders, 'order')}">
       <rect class="hit" x="${left + i * slot}" y="0" width="${slot}" height="${H - bottom}"/>
       <rect class="col ${i === days.length - 1 ? 'is-today' : ''}" x="${left + i * slot + 3}" y="${y(d.revenue)}" width="${slot - 6}" height="${H - bottom - y(d.revenue)}" rx="2"/></g>`).join('');
@@ -239,6 +314,25 @@
       <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily sales for the last 30 days, ${money(total)} in total">${grid}${cols}${labels}</svg></div></section>`;
   }
 
+  /* What needs someone, for the overview and the bell. "quiet" is worth knowing but not worth a number on the bell. */
+  function waiting() {
+    const toPack = store.orders.filter((o) => o.status === 'paid');
+    const overdue = store.orders.filter((o) => A.payment(o, D.TODAY).state === 'overdue');
+    return [
+      ...D.WAREHOUSES.map((w) => ({ w, n: toPack.filter((o) => o.warehouse === w.id).length })).filter((t) => t.n)
+        .map(({ w, n }) => ({ need: 'orders.fulfil', tone: 'is-amber', title: `Pack ${plural(n, 'order')} in ${w.city}`, note: `Courier cut-off ${w.cutoff}`, count: n, href: `#/orders?tab=paid&warehouse=${w.id}` })),
+      { need: 'orders.fulfil', tone: 'is-blue', title: 'Packed parcels to hand over', note: 'Add the courier and tracking number', count: countBy('packed'), href: '#/orders?tab=packed' },
+      { need: 'orders.manage', tone: 'is-red', title: 'Returns waiting for a decision', note: 'Approve or reply within two days', count: countBy('return_requested'), href: '#/orders?tab=returns' },
+      { need: 'orders.refund', tone: 'is-amber', title: 'Refunds due', note: 'Returned parcels and cancelled paid orders', count: store.orders.filter((o) => A.amountToRefund(o)).length, href: '#/payments?tab=refunds' },
+      { need: 'payments.view', tone: 'is-red', title: 'Cash overdue from couriers', note: 'Delivered more than a week ago', count: overdue.length, href: '#/payments' },
+      ...['paperback', 'hardcover'].map((format) => ({ need: 'inventory.view', quiet: true, tone: 'is-red', title: `${D.FORMATS[format].label}s running low`, note: `Fewer than ${A.LOW_STOCK} copies in a warehouse`, count: new Set(A.lowStock(D.BOOKS).filter((r) => r.format === format).map((r) => r.bookId)).size, href: `#/inventory?low=1&format=${format}` })),
+      { need: 'reviews', tone: 'is-blue', title: 'Reviews to approve', note: 'Waiting for a decision', count: pendingReviews(), href: '#/reviews' },
+      { need: 'books.edit', tone: 'is-amber', title: 'Draft books', note: 'Hidden from the store', count: D.BOOKS.filter((b) => b.status === 'draft').length, quiet: true, href: '#/books' },
+      ...EXTRA_TASKS.map((task) => task()),
+    ].filter((t) => t.count && allowed(t.need));
+  }
+  const taskList = (tasks) => tasks.map((t) => `<li><a href="${t.href}"><span class="dot ${t.tone}"></span><span><strong>${t.title}</strong><small>${t.note}</small></span><b class="num">${t.count}</b>${icon('chevron')}</a></li>`).join('') || '<li class="empty">Nothing is waiting.</li>';
+
   function overview() {
     const days = lastDays(14);
     const today = days[13];
@@ -246,27 +340,15 @@
     const before = days.slice(0, 7).reduce((sum, d) => sum + d.revenue, 0);
     const change = before ? Math.round(((week - before) / before) * 100) : 0;
     const toPack = store.orders.filter((o) => o.status === 'paid');
-    const overdue = store.orders.filter((o) => A.payment(o, D.TODAY).state === 'overdue');
+    const tasks = waiting();
     const drafts = D.BOOKS.filter((b) => b.status === 'draft').length;
-    const tasks = [
-      ...D.WAREHOUSES.map((w) => ({ w, n: toPack.filter((o) => o.warehouse === w.id).length })).filter((t) => t.n)
-        .map(({ w, n }) => ({ need: 'orders.fulfil', tone: 'is-amber', title: `Pack ${plural(n, 'order')} in ${w.city}`, note: `Courier cut-off ${w.cutoff}`, count: n, href: `#/orders?tab=paid&warehouse=${w.id}` })),
-      { need: 'orders.fulfil', tone: 'is-blue', title: 'Packed parcels to hand over', note: 'Add the courier and tracking number', count: countBy('packed'), href: '#/orders?tab=packed' },
-      { need: 'orders.manage', tone: 'is-red', title: 'Returns waiting for a decision', note: 'Approve or reply within two days', count: countBy('return_requested'), href: '#/orders?tab=returns' },
-      { need: 'orders.refund', tone: 'is-amber', title: 'Refunds due', note: 'Returned parcels and cancelled paid orders', count: store.orders.filter((o) => A.amountToRefund(o)).length, href: '#/payments?tab=refunds' },
-      { need: 'payments.view', tone: 'is-red', title: 'Cash overdue from couriers', note: 'Delivered more than a week ago', count: overdue.length, href: '#/payments' },
-      ...['paperback', 'hardcover'].map((format) => ({ need: 'inventory.view', tone: 'is-red', title: `${D.FORMATS[format].label}s running low`, note: `Fewer than ${A.LOW_STOCK} copies in a warehouse`, count: new Set(A.lowStock(D.BOOKS).filter((r) => r.format === format).map((r) => r.bookId)).size, href: `#/inventory?low=1&format=${format}` })),
-      { need: 'reviews', tone: 'is-blue', title: 'Reviews to approve', note: 'Waiting for a decision', count: pendingReviews(), href: '#/reviews' },
-      { need: 'books.edit', tone: 'is-amber', title: 'Draft books', note: 'Hidden from the store', count: drafts, href: '#/books' },
-      ...EXTRA_TASKS.map((task) => task()),
-    ].filter((t) => t.count && allowed(t.need));
 
     const cell = (label, value, note) => `<div class="strip-cell"><dt>${label}</dt><dd class="num">${value}</dd><small class="num">${note}</small></div>`;
     let cells;
     if (allowed('sales.view')) {
       const weekOrders = days.slice(7).reduce((sum, d) => sum + d.orders, 0);
-      cells = [cell('Orders today', today.orders, money(today.revenue)), cell('Sales this week', money(week), `${change >= 0 ? 'Up' : 'Down'} ${Math.abs(change)}% on the week before`),
-        cell('Waiting to be packed', toPack.length, `Across ${plural(new Set(toPack.map((o) => o.warehouse)).size, 'warehouse')}`), cell('Average order', money(Math.round(week / Math.max(1, weekOrders))), 'Last 7 days')];
+      cells = [cell('Orders today', today.orders, money(today.revenue)), cell('Sales this week', money(week), !before ? 'No sales the week before' : change ? `${change > 0 ? 'Up' : 'Down'} ${Math.abs(change)}% on the week before` : 'Same as the week before'),
+        cell('Waiting to be packed', toPack.length, toPack.length ? `Across ${plural(new Set(toPack.map((o) => o.warehouse)).size, 'warehouse')}` : 'Nothing to pack'), cell('Average order', money(Math.round(week / Math.max(1, weekOrders))), 'Last 7 days')];
     } else if (allowed('orders.fulfil')) {
       cells = [cell('Waiting to be packed', toPack.length, 'Paid orders'), cell('To hand over', countBy('packed'), 'Packed parcels'),
         cell('On the way', countBy('shipped'), 'Shipped'), cell('Coming back', countBy('return_approved') + countBy('rto'), 'Returns and failed deliveries')];
@@ -275,7 +357,7 @@
         cell('Reviews waiting', pendingReviews(), 'To approve'), cell('Live offers', store.offers.filter((o) => o.active).length, 'Discount codes')];
     }
 
-    const best = [...unitsByBook()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const best = [...unitsByBook()].filter(([id]) => D.bookById(id)).sort((a, b) => b[1] - a[1]).slice(0, 5);
     const side = [
       allowed('orders.view') ? `<section class="panel"><div class="panel-head"><h2>Latest orders</h2><a class="link" href="#/orders">All orders</a></div>
         <ul class="todo">${store.orders.slice(0, 6).map((o) => `<li><a href="#/orders?open=${o.id}"><span class="dot ${STATUS[o.status][1]}"></span>
@@ -288,7 +370,7 @@
       <div class="cols">
         <div class="stack">
           <section class="panel"><div class="panel-head"><h2>To do</h2></div>
-            <ul class="todo">${tasks.map((t) => `<li><a href="${t.href}"><span class="dot ${t.tone}"></span><span><strong>${t.title}</strong><small>${t.note}</small></span><b class="num">${t.count}</b>${icon('chevron')}</a></li>`).join('') || '<li class="empty">Nothing is waiting.</li>'}</ul></section>
+            <ul class="todo">${taskList(tasks)}</ul></section>
           ${allowed('sales.view') ? chart() : ''}
         </div>
         <div class="stack">${side}</div>
@@ -296,12 +378,16 @@
   }
 
   /* ---- orders ---- */
+  const shipsFrom = (o) => o.warehouses || [o.warehouse].filter(Boolean);
+  /* A cancelled order stays under Cancelled once its money is sent back. */
+  const isCancelled = (o) => o.status === 'cancelled' || Boolean(o.cancelled);
+  const inTab = (o, tab) => tab === 'all' || (tab === 'returns' ? RETURNS.includes(o.status) : tab === 'cancelled' ? isCancelled(o) : o.status === tab);
   function filteredOrders() {
     const { tab, q, warehouse: wh } = ui.orders;
     const needle = q.trim().toLowerCase();
-    return store.orders.filter((o) => (tab === 'all' || (tab === 'returns' ? RETURNS.includes(o.status) : o.status === tab))
-      && (wh === 'all' || o.warehouse === wh)
-      && (!needle || `${o.id} ${o.customer} ${o.city}`.toLowerCase().includes(needle)));
+    return store.orders.filter((o) => inTab(o, tab)
+      && (wh === 'all' || shipsFrom(o).includes(wh))
+      && (!needle || `${o.id} ${o.customer} ${o.city} ${o.phone || ''} ${o.email || ''}`.toLowerCase().includes(needle)));
   }
 
   function ordersList() {
@@ -314,6 +400,7 @@
       ${allowed('orders.fulfil') ? `<button type="button" class="btn" data-action="bulk-pack" ${ready ? '' : 'disabled'}>Mark ${ready} packed</button>
       <button type="button" class="btn" data-action="bulk-slips">Print packing slips</button>` : ''}
       <button type="button" class="link" data-action="bulk-clear">Clear</button></div>` : '';
+    if (!store.orders.length) return '<div class="table-wrap"><p class="empty">No orders yet. New ones appear here by themselves.</p></div>';
     if (!list.length) return `<div class="table-wrap"><p class="empty">No order matches these filters. <button type="button" class="link" data-action="reset-orders">Show all orders</button></p></div>`;
     return `${bulk}<div class="table-wrap"><table>
       <thead><tr><th class="check"><input type="checkbox" data-pick-all ${allPicked ? 'checked' : ''} aria-label="Select all orders on this page"></th>
@@ -321,20 +408,20 @@
       <tbody>${rows.map((o) => `<tr data-open="order:${o.id}" class="${picked.has(o.id) ? 'is-picked' : ''}">
         <td class="check"><input type="checkbox" data-pick="${o.id}" ${picked.has(o.id) ? 'checked' : ''} aria-label="Select ${o.id}"></td>
         <td><button type="button" class="row-btn num" data-action="open" data-target="order:${o.id}">${o.id}</button><span class="cell-sub num">${day(o.placed)}, ${time(o.placed)}</span></td>
-        <td><span class="cell-main">${esc(o.customer)}</span><span class="cell-sub">${esc(o.city)}</span><span class="cell-sub status-sm">${statusTag(o.status)}</span></td>
+        <td class="buyer"><span class="cell-main">${esc(o.customer)}</span><span class="cell-sub">${esc(o.city)}</span><span class="cell-sub status-sm">${statusTag(o.status)}</span></td>
         <td class="hide-md num">${o.lines.reduce((s, l) => s + l.qty, 0)}</td>
-        <td class="hide-md">${o.warehouse ? warehouse(o.warehouse).city : 'Download'}</td>
-        <td class="hide-md">${o.payment}</td>
+        <td class="hide-md">${shipsFrom(o).map((id) => (warehouse(id) || { city: id }).city).join(', ') || 'Download'}</td>
+        <td class="hide-md">${o.payment === 'Cash on delivery' ? '<abbr title="Cash on delivery">COD</abbr>' : payName(o.payment)}</td>
         <td class="hide-sm">${statusTag(o.status)}</td>
         <td class="r num">${money(o.total)}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
   function orders() {
     const items = [['all', 'All', store.orders.length], ...['paid', 'packed', 'shipped', 'delivered'].map((s) => [s, STATUS[s][0], countBy(s)]),
-      ['returns', 'Returns', store.orders.filter((o) => RETURNS.includes(o.status)).length], ['cancelled', STATUS.cancelled[0], countBy('cancelled')]];
-    return `${head('Orders', 'The last 30 days', '<button type="button" class="btn" data-action="export">Export CSV</button>')}
+      ['returns', 'Returns', store.orders.filter((o) => RETURNS.includes(o.status)).length], ['cancelled', STATUS.cancelled[0], store.orders.filter(isCancelled).length]];
+    return `${head('Orders', P.online ? 'The last 90 days, and older ones that still need something' : 'The last 30 days', '<button type="button" class="btn" data-action="export">Export CSV</button>')}
       ${tabs('orders', ui.orders.tab, items)}
-      <div class="tools">${searchField('orders', ui.orders.q, 'Search order, customer or city')}
+      <div class="tools">${searchField('orders', ui.orders.q, P.online ? 'Search order, name, phone or city' : 'Search order, customer or city')}
         ${select('orders.warehouse', ui.orders.warehouse, 'Warehouse', [['all', 'All warehouses'], ...D.WAREHOUSES.map((w) => [w.id, w.city])])}</div>
       <div id="list">${ordersList()}</div>`;
   }
@@ -375,11 +462,11 @@
     const needle = q.trim().toLowerCase();
     const list = D.BOOKS.filter((b) => b.stock[format]
       && (!needle || b.title.toLowerCase().includes(needle))
-      && (!lowOnly || b.stock[format].some((n) => n < A.LOW_STOCK)));
+      && (!lowOnly || (!D.outsideSale(b, format) && b.stock[format].some((n) => n < A.LOW_STOCK))));
     if (!list.length) return '<div class="table-wrap"><p class="empty">Nothing is low for this format.</p></div>';
     return `<div class="table-wrap"><table class="stock-table"><thead><tr><th>Book</th>${D.WAREHOUSES.map((w) => `<th class="r"><span class="city-full">${w.city.replace(' NCR', '')}</span><abbr class="city-short" title="${w.city}">${w.id.toUpperCase()}</abbr></th>`).join('')}<th class="r hide-sm">Total</th><th class="hide-sm"><span class="sr-only">Actions</span></th></tr></thead>
-      <tbody>${list.map((b) => `<tr><td><span class="thumb-cell">${thumb(b.id)}<span class="cell-main">${esc(b.title)}</span></span></td>
-        ${b.stock[format].map((n) => `<td class="r">${stockCell(n)}</td>`).join('')}
+      <tbody>${list.map((b) => `<tr><td><span class="thumb-cell">${thumb(b.id)}<span><span class="cell-main">${esc(b.title)}</span>${D.outsideSale(b, format) ? `<span class="cell-sub">Sold on ${esc(D.outsideSale(b, format).label)}</span>` : ''}</span></span></td>
+        ${b.stock[format].map((n) => `<td class="r">${D.outsideSale(b, format) ? `<span class="num">${n}</span>` : stockCell(n)}</td>`).join('')}
         <td class="r num hide-sm">${b.stock[format].reduce((s, n) => s + n, 0)}</td>
         <td class="r hide-sm">${allowed('inventory.move') ? `<button type="button" class="link" data-action="open" data-target="move:${b.id}">Move</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
   }
@@ -422,13 +509,13 @@
   const usedCount = (o) => (o.sample ? o.used : (o.code === D.OFFER.code ? o.used : 0) + store.orders.filter((x) => x.source === 'store' && x.coupon === o.code).length);
 
   function offers() {
-    return `${head('Offers', 'Codes you make here work at the store straight away. Sample codes are marked and are not connected.', `<button type="button" class="btn btn-primary" data-action="open" data-target="new-offer:">${icon('plus')}New code</button>`)}
+    return `${head('Offers', P.online ? 'Codes you make here work at the store straight away.' : 'Codes you make here work at the store straight away. Sample codes are marked and are not connected.', `<button type="button" class="btn btn-primary" data-action="open" data-target="new-offer:">${icon('plus')}New code</button>`)}
       <div class="table-wrap"><table><thead><tr><th>Code</th><th>What it gives</th><th class="r hide-sm">Used</th><th class="hide-sm">Ends</th><th>State</th><th class="hide-sm">On website</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>${store.offers.map((o) => `<tr><td class="cell-main">${esc(o.code)}${o.sample ? ' <span class="cell-sub">Sample</span>' : ''}</td><td>${esc(o.detail)}</td><td class="r num hide-sm">${usedCount(o)}</td><td class="hide-sm">${esc(o.ends)}</td>
         <td><span class="status"><span class="dot ${o.active ? 'is-green' : ''}"></span>${o.active ? 'Live' : 'Off'}</span></td>
         <td class="hide-sm">${o.sample ? '–' : o.active && o.code === D.OFFER.code ? '<span class="status"><span class="dot is-blue"></span>Shown</span>' : o.active ? `<button type="button" class="link" data-action="offer-show" data-code="${esc(o.code)}">Show</button>` : '–'}</td>
         <td class="r"><button type="button" class="link" data-action="offer-toggle" data-code="${esc(o.code)}">${o.active ? 'Turn off' : 'Turn on'}</button></td></tr>`).join('')}</tbody></table></div>
-      <p class="hint">The website shows one offer at a time: in the top strip, the welcome pop-up and the cart. If it ends or is turned off, the website goes back to ${esc(D.DEFAULT_OFFER.code)}.</p>`;
+      <p class="hint">The website shows one offer at a time: in the top strip, the welcome pop-up and the cart. ${P.online ? 'Show another one before turning it off.' : `If it ends or is turned off, the website goes back to ${esc(D.DEFAULT_OFFER.code)}.`}</p>`;
   }
 
   /* ---- payments ---- */
@@ -450,8 +537,8 @@
       .sort((a, b) => (a.state === 'refunded') - (b.state === 'refunded'));
     if (!rows.length) return '<div class="table-wrap"><p class="empty">Nothing here yet.</p></div>';
     const extra = tab === 'cod' ? '<th class="hide-sm">Courier</th><th class="hide-md">Bank reference</th>' : tab === 'online' ? '<th class="hide-sm">Method</th><th class="r hide-md">Gateway fee</th>' : '<th class="hide-sm">Method</th><th></th>';
-    const cells = (r) => (tab === 'cod' ? `<td class="hide-sm">${esc(r.o.shipment ? r.o.shipment.courier : '–')}</td><td class="hide-md num">${r.o.remittance ? esc(r.o.remittance.reference) : '–'}</td>`
-      : tab === 'online' ? `<td class="hide-sm">${r.o.payment}</td><td class="r hide-md num">${r.fee ? money(r.fee) : '–'}</td>` : `<td class="hide-sm">${r.o.payment}</td><td></td>`);
+    const cells = (r) => (tab === 'cod' ? `<td class="hide-sm">${r.o.shipment ? courierName(r.o.shipment.courier) : '–'}</td><td class="hide-md num">${r.o.remittance ? esc(r.o.remittance.reference) : '–'}</td>`
+      : tab === 'online' ? `<td class="hide-sm">${payName(r.o.payment)}</td><td class="r hide-md num">${r.fee ? money(r.fee) : '–'}</td>` : `<td class="hide-sm">${payName(r.o.payment)}</td><td></td>`);
     return `<div class="table-wrap"><table><thead><tr><th>Order</th><th class="hide-md">Placed</th>${extra}<th class="hide-sm">State</th><th class="r">Amount</th></tr></thead>
       <tbody>${rows.map((r) => `<tr data-open="order:${r.o.id}"><td>${orderCell(r.o)}<span class="cell-sub status-sm">${moneyTag(r.state)}</span></td><td class="hide-md num">${day(r.o.placed)}</td>${cells(r)}<td class="hide-sm">${moneyTag(r.state)}</td><td class="r num">${money(r.amount)}</td></tr>`).join('')}</tbody></table></div>`;
   }
@@ -460,15 +547,15 @@
     const all = paymentRows();
     const by = (state) => all.filter((r) => r.state === state);
     const cell = (label, rows, key, note) => `<div class="strip-cell"><dt>${label}</dt><dd class="num">${money(total(rows, key))}</dd><small class="num">${note}</small></div>`;
-    const couriers = A.COURIERS.map((c) => { const list = outstanding(c); return { c, list, late: list.filter((o) => A.payment(o, D.TODAY).state === 'overdue') }; }).filter((x) => x.list.length);
+    const couriers = [...new Set([...A.COURIERS, ...store.orders.flatMap((o) => (o.shipment ? [o.shipment.courier] : []))])].map((c) => { const list = outstanding(c); return { c, list, late: list.filter((o) => A.payment(o, D.TODAY).state === 'overdue') }; }).filter((x) => x.list.length);
     const sum = (list) => list.reduce((n, o) => n + o.total, 0);
     return `${head('Payments', 'What has reached the bank, and what has not. Fees and timings are assumed terms.')}
       <dl class="strip">${cell('Received', by('received'), 'net', 'Last 30 days, after fees')}${cell('Due from gateway', by('due'), 'net', 'Online payments not yet settled')}
         ${cell('Cash with couriers', by('with_courier'), 'amount', plural(by('with_courier').length, 'order'))}${cell('Cash overdue', by('overdue'), 'amount', plural(by('overdue').length, 'order'))}</dl>
       <section class="panel" style="margin:16px 0"><div class="panel-head"><h2>Cash owed by courier</h2></div>
         <table><thead><tr><th>Courier</th><th class="r hide-sm">Orders</th><th class="r">Owed</th><th class="r">Overdue</th><th><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody>${couriers.map(({ c, list, late }) => `<tr><td class="cell-main">${c}</td><td class="r num hide-sm">${list.length}</td><td class="r num">${money(sum(list))}</td><td class="r num">${late.length ? `<span class="stock is-out">${money(sum(late))}</span>` : '–'}</td>
-          <td class="r">${allowed('payments.record') ? `<button type="button" class="link" data-action="open" data-target="remit:${c}">Record payment</button>` : ''}</td></tr>`).join('') || '<tr><td class="empty" colspan="5">Every courier has paid up.</td></tr>'}</tbody></table></section>
+        <tbody>${couriers.map(({ c, list, late }) => `<tr><td class="cell-main">${courierName(c)}</td><td class="r num hide-sm">${list.length}</td><td class="r num">${money(sum(list))}</td><td class="r num">${late.length ? `<span class="stock is-out">${money(sum(late))}</span>` : '–'}</td>
+          <td class="r">${allowed('payments.record') ? `<button type="button" class="link" data-action="open" data-target="remit:${esc(c)}">Record payment</button>` : ''}</td></tr>`).join('') || '<tr><td class="empty" colspan="5">Every courier has paid up.</td></tr>'}</tbody></table></section>
       ${tabs('payments', ui.payments.tab, [['cod', 'Cash on delivery'], ['online', 'Online'], ['refunds', 'Refunds']])}
       <div id="list">${paymentsList()}</div>`;
   }
@@ -490,6 +577,7 @@
   let pending = null;
 
   function showGate(step = 'email') {
+    if (server) { window.location.replace('/staff/sign-in'); return; }
     const fields = step === 'email'
       ? `<form class="form" data-form="signin-email" novalidate><label>Work email<span class="field"><input type="email" name="email" autocomplete="username" required></span></label>
           <p class="error" role="alert"></p><button type="submit" class="btn btn-primary">Send code</button></form>
@@ -522,6 +610,7 @@
   }
 
   function signOut() {
+    if (server) { leave(); return; }
     recordActivity('Signed out', 'Account menu');
     me = null;
     remembered.clear();
@@ -548,23 +637,224 @@
   const choice = (label, name, value, options) => `<label>${label}<select class="select" name="${name}">${options.map((o) => `<option ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
 
   const kb = (bytes) => (bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
-  const ebookNote = (id) => { const f = id && P.ebookFile(id); return f ? `${esc(f.name)} · ${kb(f.size)}` : 'No file yet. Customers get a sample text file.'; };
+  const ebookNote = (id) => { const f = id && P.ebookFile(id); return f ? `${esc(f.name)} · ${kb(f.size)}` : P.online ? 'No file yet. The e-book is not on sale until you add one.' : 'No file yet. Customers get a sample text file.'; };
   const pendingEbooks = new WeakMap();
 
   function readEbook(input) {
     const file = input.files[0];
     const form = input.form;
-    const errors = P.ebookErrors(file);
+    const errors = P.ebookErrors(file, SERVER_EBOOK_MAX);
     if (errors.length) { $('.error', form).textContent = errors.join('. '); input.value = ''; return; }
-    const reader = new FileReader();
-    reader.onerror = () => { $('.error', form).textContent = 'That file could not be read'; input.value = ''; };
-    reader.onload = () => {
-      const mime = /\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/epub+zip';
-      pendingEbooks.set(form, { name: file.name, mime, size: file.size, data: `data:${mime};base64,${String(reader.result).split(',')[1]}` });
-      $('.error', form).textContent = '';
-      $('#ebook-name', form).textContent = `${file.name} · ${kb(file.size)}, saved with the book`;
+    const mime = /\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/epub+zip';
+    /* The file is sent to the server when the book is saved. */
+    pendingEbooks.set(form, { file, name: file.name, mime, size: file.size });
+    $('.error', form).textContent = '';
+    if (mime === 'application/epub+zip' && !form.elements.sample.value.trim()) fillFreePages(form, file, { quiet: true });
+    $('#ebook-name', form).textContent = `${file.name} · ${kb(file.size)}, saved with the book`;
+  }
+
+  /* Fills the free pages box from the opening of an EPUB or a text file. Returns true when it did. */
+  async function fillFreePages(form, file, { quiet = false } = {}) {
+    const note = $('#sample-note', form);
+    try {
+      const isEpub = /\.epub$/i.test(file.name);
+      const found = isEpub ? await window.IFEpub.freePages(await file.arrayBuffer()) : window.IFEpub.textPages(await file.text());
+      if (!found.paragraphs.length) throw new RangeError('That file has no readable text');
+      form.elements.sample.value = found.paragraphs.join('\n');
+      const count = found.paragraphs.reduce((n, p) => n + p.split(' ').length, 0);
+      note.textContent = `Took ${found.paragraphs.length} paragraphs, about ${count.toLocaleString('en-IN')} words, from ${file.name}`;
+      return true;
+    } catch (error) {
+      if (!quiet) $('.error', form).textContent = error instanceof RangeError ? error.message : 'That file could not be read';
+      return false;
+    }
+  }
+
+  const SERVER_EBOOK_MAX = 50 * 1024 * 1024;
+  const BROWSER_EBOOK_MAX = 2 * 1024 * 1024;
+
+  /* Sends one file to the server. Returns what the server says, or throws: a RangeError for something the publisher can fix,
+     and the browser's own TypeError when the server cannot be reached at all. */
+  async function upload(kind, id, body, form) {
+    if (P.online) return P.send('POST', `files/${kind}`, { file: body });
+    const send = () => fetch(`/api/files/${kind}/${id}`, { method: 'PUT', body });
+    let response = await send();
+    if (response.status === 401) {
+      const row = $('#server-row', form);
+      const given = $('#server-pass', form).value;
+      row.hidden = false;
+      if (!given) throw new RangeError('Enter the server password below, then save again');
+      const signed = await fetch('/api/session', { method: 'POST', body: JSON.stringify({ password: given }) });
+      if (!signed.ok) throw new RangeError(signed.status === 429 ? 'Too many tries. Wait 15 minutes' : 'That server password is not right');
+      response = await send();
+    }
+    if (!response.ok) throw new RangeError(({ 415: 'That file is not an accepted type', 413: 'That file is too large' })[response.status] || 'The server could not keep that file');
+    return response.json();
+  }
+
+  const readAsDataUrl = (file) => new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); });
+
+  /* Files chosen in the form are kept on the server. Without a server, a small one stays in the browser. */
+  async function attachFiles(form, record) {
+    const blobOf = async (dataUrl) => (await fetch(dataUrl)).blob();
+    if (form.dataset.cover) {
+      try { record.cover = (await upload('cover', record.id, await blobOf(form.dataset.cover), form)).url; } catch (error) { if (error instanceof RangeError) throw error; }
+    }
+    if (record.stage && String(record.stage.image).startsWith('data:')) {
+      try { record.stage.image = (await upload('backdrop', record.id, await blobOf(record.stage.image), form)).url; } catch (error) { if (error instanceof RangeError) throw error; }
+    }
+    const pending = pendingEbooks.get(form);
+    if (!pending) return;
+    if (P.online) {
+      record.ebook = await upload('ebook', record.id, pending.file, form);
+      pendingEbooks.delete(form);
+      return;
+    }
+    try {
+      const saved = await upload('ebook', record.id, pending.file, form);
+      P.saveEbook(record.id, { name: pending.name, mime: pending.mime, size: pending.size, url: saved.url });
+    } catch (error) {
+      if (error instanceof RangeError) throw error;
+      if (pending.size > BROWSER_EBOOK_MAX) throw new RangeError('The server is not running, and this file is over 2 MB, too big to keep in the browser');
+      const data = await readAsDataUrl(pending.file);
+      P.saveEbook(record.id, { name: pending.name, mime: pending.mime, size: pending.size, data: `data:${pending.mime};base64,${data.split(',')[1]}` });
+    }
+    pendingEbooks.delete(form);
+  }
+
+  /* ---- the picture on the store: framing, backdrop and where the book sits ---- */
+  const SWATCHES = ['#162b52', '#0f3d3a', '#4a1f2e', '#3b2a1c', '#23232b', '#e9dfc9'];
+  const ART_DEFAULTS = { zoom: 100, panx: 0, pany: 0, color: '', image: '', scale: 100, x: 0, y: 0 };
+  const arts = new WeakMap();
+  const slider = (label, key, min, max, value, unit) => `<label class="slider"><span>${label}</span><input type="range" min="${min}" max="${max}" value="${value}" data-art="${key}" data-unit="${unit}"><output>${value}${unit}</output></label>`;
+
+  function artSection() {
+    return `<div class="section form art"><h3>Picture on the store</h3>
+      <p class="hint" id="cover-note" hidden></p>
+      <div class="art-wrap">
+        <div class="art-preview" id="art-preview" aria-label="How the book page will look"><span class="art-book"><img alt=""></span></div>
+        <div class="art-controls">
+          <fieldset><legend>Frame the cover</legend>${slider('Zoom', 'zoom', 50, 250, 100, '%')}${slider('Left or right', 'panx', -100, 100, 0, '')}${slider('Up or down', 'pany', -100, 100, 0, '')}</fieldset>
+          <fieldset><legend>Backdrop</legend>
+            <div class="swatches" role="group" aria-label="Backdrop colour"><button type="button" class="swatch is-auto" data-action="art-colour" data-value="" aria-label="Automatic, from the cover" title="Automatic, from the cover">A</button>${SWATCHES.map((c) => `<button type="button" class="swatch" data-action="art-colour" data-value="${c}" style="--c:${c}" aria-label="Colour ${c}"></button>`).join('')}
+              <label class="swatch is-custom" title="Pick any colour"><input type="color" data-art="color" aria-label="Custom backdrop colour" value="#162b52"></label></div>
+            <div class="ebook-pick"><label class="btn">Backdrop picture<input type="file" name="stagepic" accept="image/png,image/jpeg,image/webp" class="sr-only"></label>
+              <button type="button" class="btn" data-action="art-clear-picture">Remove picture</button></div>
+          </fieldset>
+          <fieldset><legend>Place the book</legend>${slider('Size', 'scale', 60, 140, 100, '%')}${slider('Left or right', 'x', -60, 60, 0, '')}${slider('Up or down', 'y', -60, 60, 0, '')}</fieldset>
+          <button type="button" class="btn" data-action="art-reset">Reset picture settings</button>
+        </div>
+      </div></div>`;
+  }
+
+  const loadImage = (src) => new Promise((resolve, reject) => { const image = new Image(); image.onload = () => resolve(image); image.onerror = reject; image.src = src; });
+
+  /* The colour the backdrop has when it is left on automatic. */
+  function autoStage(form) {
+    const state = arts.get(form);
+    if (state.avg) return P.styleFromColour(state.avg).stage;
+    const id = form.dataset.id;
+    /* Only the first books have a hand-made style. The rest take theirs from the spine colour, as in the store. */
+    const drawn = id && window.IFCovers?.style(id);
+    if (drawn) return drawn.stage;
+    const spine = id && D.bookById(id)?.spine;
+    return (spine ? P.styleFromColour(P.hexToRgb(spine)) : P.NEW_BOOK_STYLE).stage;
+  }
+
+  function drawArt(form) {
+    const state = arts.get(form);
+    if (!state) return;
+    const box = $('#art-preview', form);
+    const picture = state.image ? `linear-gradient(rgb(0 0 0 / 22%), rgb(0 0 0 / 22%)), url('${state.image}') center / cover, ` : '';
+    box.style.background = `${picture}${state.color || autoStage(form)}`;
+    const book = $('.art-book', box);
+    book.style.translate = `${state.x}% ${state.y}%`;
+    book.style.scale = String(state.scale / 100);
+    const src = form.dataset.cover || (form.dataset.id ? coverSrc(form.dataset.id) : '');
+    const img = $('img', book);
+    if (src) img.src = src; else img.removeAttribute('src');
+    form.querySelectorAll('[data-art]').forEach((input) => {
+      if (state[input.dataset.art] !== undefined && input.type === 'range') {
+        input.value = state[input.dataset.art];
+        input.nextElementSibling.textContent = `${input.value}${input.dataset.unit}`;
+      }
+    });
+    form.querySelectorAll('.swatch[data-action="art-colour"]').forEach((s) => s.setAttribute('aria-pressed', String((s.dataset.value || '') === state.color)));
+    if (state.color) $('input[type=color]', form).value = state.color;
+  }
+
+  /* Cuts the cover to the store's shape at the chosen framing, and notes its average colour for the spine. */
+  function frameCover(form) {
+    const state = arts.get(form);
+    if (!state.source) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 800;
+    canvas.height = 1200;
+    const context = canvas.getContext('2d');
+    /* Zoomed out, the bars around the picture take its own average colour. */
+    const one = document.createElement('canvas');
+    one.width = 1;
+    one.height = 1;
+    const dot = one.getContext('2d');
+    dot.drawImage(state.source, 0, 0, 1, 1);
+    const [red, green, blue] = dot.getImageData(0, 0, 1, 1).data;
+    context.fillStyle = `rgb(${red} ${green} ${blue})`;
+    context.fillRect(0, 0, 800, 1200);
+    const r = P.frameRect(state.source.naturalWidth, state.source.naturalHeight, 800, 1200, state.zoom, state.panx, state.pany);
+    context.drawImage(state.source, r.x, r.y, r.w, r.h);
+    form.dataset.cover = canvas.toDataURL('image/jpeg', 0.85);
+    const tiny = document.createElement('canvas');
+    tiny.width = 8;
+    tiny.height = 12;
+    const small = tiny.getContext('2d');
+    small.drawImage(canvas, 0, 0, 8, 12);
+    const px = small.getImageData(0, 0, 8, 12).data;
+    const sum = [0, 0, 0];
+    for (let i = 0; i < px.length; i += 4) { sum[0] += px[i]; sum[1] += px[i + 1]; sum[2] += px[i + 2]; }
+    state.avg = sum.map((n) => n / (px.length / 4));
+    /* The spine takes the cover's strongest colour, looked for above the title band. */
+    const upper = document.createElement('canvas');
+    upper.width = 24;
+    upper.height = 25;
+    const sample = upper.getContext('2d');
+    sample.drawImage(canvas, 0, 0, 800, 840, 0, 0, 24, 25);
+    form.dataset.spine = P.styleFromColour(P.clothColour(P.dominantColour(sample.getImageData(0, 0, 24, 25).data)) || state.avg).spine;
+    const shown = $('.cover-pick img, .cover-pick .cover-none', form);
+    if (shown) shown.outerHTML = `<img src="${form.dataset.cover}" alt="New cover">`;
+    drawArt(form);
+  }
+
+  function initArt(form, book) {
+    const stage = P.cleanStage(book.stage) || {};
+    arts.set(form, { ...ART_DEFAULTS, color: stage.color || '', image: stage.image || '', scale: stage.scale || 100, x: stage.x || 0, y: stage.y || 0, source: null, avg: null });
+    drawArt(form);
+  }
+
+  /* The picture being framed: the one just chosen, or else the cover the book has now. */
+  async function artSource(form) {
+    const state = arts.get(form);
+    if (!state.source) {
+      const src = form.dataset.cover || (form.dataset.id ? coverSrc(form.dataset.id) : '');
+      if (!src) return false;
+      try { state.source = await loadImage(src); } catch { return false; }
+    }
+    return true;
+  }
+
+  /* For each edition: sold in this shop's checkout, or a link to another website. */
+  function sellingSection(b) {
+    const group = (key, title) => {
+      const saved = (b.sales && b.sales[key]) || null;
+      return `<fieldset class="sale"><legend>${title}</legend>
+        <div class="actions"><label class="check-line"><input type="radio" name="sale-${key}" value="here" ${saved ? '' : 'checked'}> Sell here, with our checkout</label>
+          <label class="check-line"><input type="radio" name="sale-${key}" value="link" ${saved ? 'checked' : ''}> Link to another website</label></div>
+        <div class="sale-link"><label>Shop<select class="select" name="shop-${key}">${[['', 'Recognise from the web address'], ['amazon', 'Amazon (their colours and logo)'], ['flipkart', 'Flipkart (their colours and logo)'], ['other', 'Another shop (our colours)']]
+          .map(([value, name]) => `<option value="${value}" ${value === ((saved && saved.shop) || '') ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
+          ${textField('Web address', `url-${key}`, saved ? saved.url : '', 'type="url" inputmode="url" placeholder="https://www.amazon.in/dp/…" maxlength="500"')}
+          ${textField('Shop name on the button', `label-${key}`, saved ? saved.label : '', 'placeholder="Filled in from the address" maxlength="30"')}</div></fieldset>`;
     };
-    reader.readAsDataURL(file);
+    return `<div class="section form"><h3>Where it is sold</h3>${group('print', 'Hardcover and paperback')}${group('ebook', 'E-book')}
+      <p class="hint">A linked edition shows a “Buy on …” button that opens the other website. It cannot be added to the cart, and needs no stock or e-book file here.</p></div>`;
   }
 
   function editor(existing) {
@@ -581,20 +871,32 @@
             <div class="form-row">${choice('Author', 'author', b.author, D.AUTHORS.map((a) => a.name))}${choice('Subject', 'genre', b.genre, genres)}</div>
             <div class="form-row">${textField('Pages', 'pages', b.pages, 'inputmode="numeric"')}${textField('Year', 'year', b.year, 'inputmode="numeric"')}</div></div>
         </div>
+        ${artSection()}
         <div class="section form"><label>Description<textarea name="blurb" rows="4" maxlength="1200">${esc(b.blurb)}</textarea></label></div>
         <div class="section form"><h3>Price in rupees</h3><div class="form-row three">${Object.keys(D.FORMATS).map((f) => textField(D.FORMATS[f].label, f, b.prices[f] || '', 'inputmode="numeric" placeholder="Not sold"')).join('')}</div>
+          ${P.online ? `<div class="form-row three">${['hardcover', 'paperback'].map((f) => textField(`${D.FORMATS[f].label} printed price (MRP)`, `mrp-${f}`, (b.mrps && b.mrps[f]) || '', 'inputmode="numeric" placeholder="Same as price"')).join('')}</div>
+            <p class="hint">Fill in the MRP when you sell below the price printed on the book. The store shows the saving.</p>` : ''}
+          ${existing ? '' : `<label class="opening">Copies in each warehouse, for hardcover and paperback<span class="field"><input name="opening" inputmode="numeric" placeholder="0" autocomplete="off"></span></label>
+            <p class="hint">How many printed copies are already in each of the ${D.WAREHOUSES.length} warehouses. You can add more later with a print run.</p>`}
           ${stock.length && existing ? `<dl class="kv">${stock.map(([f, copies]) => `<dt>${D.FORMATS[f].label} stock</dt><dd class="num">${D.WAREHOUSES.map((w, i) => `${w.city.replace(' NCR', '')} ${copies[i]}`).join(' · ')}</dd>`).join('')}</dl>` : ''}</div>
+        ${sellingSection(b)}
         <div class="section form"><h3>E-book file</h3>
           <div class="ebook-pick"><span class="ebook-name" id="ebook-name">${ebookNote(b.id)}</span>
             <label class="btn">Choose EPUB or PDF<input type="file" name="ebookfile" accept=".epub,.pdf,application/epub+zip,application/pdf" class="sr-only"></label>
             ${existing && P.ebookFile(b.id) ? `<button type="button" class="btn" data-action="ebook-remove" data-id="${b.id}">Remove file</button>` : ''}</div>
-          <p class="hint">Customers who buy the e-book download this file from their library. Up to 2 MB in this preview.</p></div>
+          <p class="hint">Customers who buy the e-book download this file from their library. Up to 50 MB.</p></div>
         <div class="section form"><h3>Identifiers</h3><div class="form-row">${textField('ISBN-13', 'isbn', b.isbn || '', 'placeholder="978…" maxlength="17"')}${textField('HSN code', 'hsn', b.hsn || A.hsnFor(b.genre), 'inputmode="numeric" maxlength="8"')}</div></div>
-        <div class="section form"><label>Free pages<textarea name="sample" rows="5" placeholder="Paste the opening pages readers may see before buying">${esc(b.sample || '')}</textarea></label></div>
+        <div class="section form"><label>Free pages<textarea name="sample" rows="6" placeholder="Paste the opening pages readers may see before buying">${esc(b.sample || '')}</textarea></label>
+          <div class="ebook-pick"><label class="btn">Take from a file<input type="file" name="samplefile" accept=".epub,.txt,.md,text/plain,application/epub+zip" class="sr-only"></label>
+            <span class="ebook-name" id="sample-note">The first pages of an EPUB or a text file, about 1,000 words.</span></div>
+          <p class="hint">Readers can read about ten pages free. You can edit the text after it is filled in.</p></div>
+        <div class="section form" id="server-row" hidden><label>Server password<span class="field"><input type="password" id="server-pass" autocomplete="current-password"></span></label>
+          <p class="hint">Pictures and e-book files are kept on the server, which asks for its password once. It is in the file server/.env.</p></div>
         <div class="section form"><h3>Visibility</h3><div class="actions">
           <label class="check-line"><input type="radio" name="status" value="draft" ${b.status === 'draft' ? 'checked' : ''}> Draft, hidden from the store</label>
           <label class="check-line"><input type="radio" name="status" value="live" ${b.status === 'draft' ? '' : 'checked'}> Live</label></div></div>
       </form>`, `<span class="foot-start"><button type="button" class="btn" data-action="book-preview" form="book-form">${icon('eye')}Preview on store</button></span><button type="button" class="btn" data-action="close">Discard</button><button type="submit" class="btn btn-primary" form="book-form">Save book</button>`, true);
+    initArt($('#book-form'), b);
   }
 
   function authorEditor(existing) {
@@ -619,7 +921,7 @@
       </form>`, '<button type="button" class="btn" data-action="close">Discard</button><button type="submit" class="btn btn-primary" form="author-form">Save author</button>', true);
   }
 
-  const savedNote = (status) => (status === 'draft' ? 'Saved as draft, hidden from the store' : 'Saved. Reload the store to see it');
+  const savedNote = (status) => (status === 'draft' ? 'Saved as draft, hidden from the store' : P.online ? 'Saved. Customers can see it now' : 'Saved. Reload the store to see it');
 
   const slugIn = (title, taken, fallback) => {
     const base = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || fallback;
@@ -629,7 +931,7 @@
   };
 
   const slug = (title) => {
-    const base = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'book';
+    const base = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').slice(0, 70).replace(/^-|-$/g, '') || 'book';
     let id = base;
     for (let n = 2; D.bookById(id); n += 1) id = `${base}-${n}`;
     return id;
@@ -646,10 +948,10 @@
       const button = (action, label, tone = '') => (allowed(ACTION_PERMS[action]) ? `<button type="button" class="btn ${tone}" data-action="${action}" data-id="${o.id}">${label}</button>` : '');
 
       const shipping = o.status === 'packed' && allowed('orders.fulfil') ? `<form class="section form" data-form="ship" data-id="${o.id}" novalidate><h3>Hand over to courier</h3>
-          <div class="form-row"><label>Courier<select class="select" name="courier">${A.COURIERS.map((c) => `<option>${c}</option>`).join('')}</select></label>
+          <div class="form-row"><label>Courier<select class="select" name="courier">${courierOptions()}</select></label>
           <label>Tracking number<span class="field"><input name="tracking" autocomplete="off" maxlength="24"></span></label></div>
           <p class="error" role="alert"></p><div><button type="submit" class="btn btn-primary">Mark shipped</button></div></form>`
-        : o.shipment ? `<div class="section"><h3>Shipment</h3><dl class="kv"><dt>Courier</dt><dd>${esc(o.shipment.courier)}</dd><dt>Tracking</dt><dd class="num">${esc(o.shipment.tracking)}</dd></dl></div>` : '';
+        : o.shipment ? `<div class="section"><h3>Shipment</h3><dl class="kv"><dt>Courier</dt><dd>${courierName(o.shipment.courier)}</dd><dt>Tracking</dt><dd class="num">${esc(o.shipment.tracking)}</dd></dl></div>` : '';
 
       let back = '';
       if (o.status === 'return_requested') {
@@ -681,7 +983,7 @@
           <div class="totals num"><span>Subtotal</span><span>${money(o.subtotal)}</span>${o.discount ? `<span>Discount</span><span>−${money(o.discount)}</span>` : ''}<span>Shipping</span><span>${o.shipping ? money(o.shipping) : 'Free'}</span><span class="grand">Total</span><span class="grand">${money(o.total)}</span></div></div>
         <div class="section"><h3>Delivery</h3><dl class="kv"><dt>Customer</dt><dd>${esc(o.customer)}</dd><dt>Address</dt><dd class="num">${esc(o.street)}, ${esc(o.city)}, ${esc(o.state)} ${o.pincode}</dd>
           <dt>Ships from</dt><dd>${o.warehouse ? `${warehouse(o.warehouse).city}, ${warehouse(o.warehouse).area}` : 'E-book download'}</dd></dl></div>
-        <div class="section"><h3>Payment</h3><dl class="kv"><dt>Method</dt><dd>${o.payment}</dd><dt>Placed</dt><dd class="num">${day(o.placed)}, ${time(o.placed)}</dd></dl></div>`, foot);
+        <div class="section"><h3>Payment</h3><dl class="kv"><dt>Method</dt><dd>${payName(o.payment)}</dd><dt>Placed</dt><dd class="num">${day(o.placed)}, ${time(o.placed)}</dd></dl></div>`, foot);
     },
     book(id) {
       const b = D.bookById(id);
@@ -758,6 +1060,7 @@
         <div class="form-row"><label>Minimum order, ₹<span class="field"><input inputmode="numeric" name="minOrder" value="0"></span></label>
           <label>Only for one subject<select class="select" name="subject"><option value="">Any book</option>${[...new Set(D.BOOKS.map((b) => b.genre))].map((g) => `<option>${esc(g)}</option>`).join('')}</select></label></div>
         <label>Ends on<span class="field"><input type="date" name="ends"></span></label>
+        ${P.online ? '<label class="check-line"><input type="checkbox" name="firstOrder"> Only for a customer’s first order</label>' : ''}
         <label class="check-line"><input type="checkbox" name="promote" checked> Show this offer on the website, in the top strip, the welcome pop-up and the cart</label>
         <p class="error" role="alert"></p><div><button type="submit" class="btn btn-primary">Create code</button></div></form>`);
     },
@@ -829,33 +1132,52 @@
   /* What the book form describes, without saving it. Preview and Save both start here. */
   function readBook(form) {
     const existing = D.bookById(form.dataset.id);
-    const field = (name) => form.elements[name].value.trim();
+    const field = (name) => (form.elements[name] ? form.elements[name].value.trim() : '');
     const prices = {};
     for (const format of Object.keys(D.FORMATS)) if (field(format)) prices[format] = Number(field(format));
+    const mrps = {};
+    for (const format of ['hardcover', 'paperback']) if (prices[format] && field(`mrp-${format}`)) mrps[format] = Number(field(`mrp-${format}`));
     const book = {
       title: field('title'), author: field('author'), genre: field('genre'), pages: Number(field('pages')), year: Number(field('year')),
-      blurb: field('blurb'), isbn: field('isbn'), hsn: field('hsn'), sample: field('sample'), prices,
+      blurb: field('blurb'), isbn: field('isbn'), hsn: field('hsn'), sample: field('sample'), prices, ...(P.online ? { mrps } : {}),
       status: form.elements.status.value,
       cover: form.dataset.cover || (existing ? coverSrc(existing.id) : ''),
     };
+    const chosen = {};
+    for (const [key, title, formats] of [['print', 'printed copies', ['hardcover', 'paperback']], ['ebook', 'e-book', ['ebook']]]) {
+      if (field(`sale-${key}`) !== 'link' || !formats.some((f) => prices[f])) continue;
+      if (!D.webAddress(field(`url-${key}`))) throw new RangeError(`Enter the full web address for the ${title}, starting with https://`);
+      chosen[key] = { url: field(`url-${key}`), label: field(`label-${key}`), shop: field(`shop-${key}`) };
+    }
+    const sales = D.cleanSales(chosen);
+    const art = arts.get(form);
+    const stage = art && P.cleanStage({ color: art.color, image: art.image, scale: art.scale, x: art.x, y: art.y });
+    const spine = form.dataset.spine || (existing && existing.spine) || undefined;
     /* Catalogue covers stay as files; only a new upload is kept on the record. */
     const cover = form.dataset.cover || (existing ? existing.cover : undefined);
     const stock = existing ? { ...existing.stock } : {};
-    for (const format of Object.keys(prices)) if (format !== 'ebook' && !stock[format]) stock[format] = D.WAREHOUSES.map(() => 0);
-    const record = { ...(existing || { id: slug(book.title), seed: 0 }), ...book, cover, stock };
+    const opening = existing ? 0 : Number(field('opening') || 0);
+    if (!Number.isInteger(opening) || opening < 0 || opening > 100000) throw new RangeError('Copies in each warehouse must be a whole number, 0 or more');
+    for (const format of Object.keys(prices)) if (format !== 'ebook' && !stock[format]) stock[format] = D.WAREHOUSES.map(() => opening);
+    const record = { ...(existing || { id: slug(book.title), seed: 0, added: true, addedAt: new Date().toISOString() }), ...book, cover, stock, spine, stage, sales };
+    if (!record.sales) record.sales = undefined;
     if (!record.cover) delete record.cover;
+    if (!record.spine) delete record.spine;
+    if (!record.stage) delete record.stage;
     return { existing, book, record };
   }
 
-  const publishOffer = (o) => P.save('offers', { id: o.code, code: o.code, kind: o.kind || 'percent', rate: o.rate, amount: o.amount || 0, minOrder: o.minOrder || 0, subject: o.subject || '', active: o.active, endsOn: o.endsOn || '', promote: Boolean(o.promote) });
+  const publishOffer = (o, isNew = false) => P.save('offers', { ...(P.online ? { isNew, firstOrder: Boolean(o.firstOrder) } : {}), id: o.code, code: o.code, kind: o.kind || 'percent', rate: o.rate, amount: o.amount || 0, minOrder: o.minOrder || 0, subject: o.subject || '', active: o.active, endsOn: o.endsOn || '', promote: Boolean(o.promote) });
   /* The website advertises one offer at a time. */
   function showOnWebsite(code) {
+    if (P.online) return publishOffer({ ...store.offers.find((o) => o.code === code), promote: true });
     store.offers.filter((o) => !o.sample).forEach((o) => { o.promote = o.code === code; publishOffer(o); });
     P.applyAdmin(D);
+    return undefined;
   }
 
   const forms = {
-    book(form) {
+    async book(form) {
       const { existing, book, record } = readBook(form);
       const errors = [...A.bookErrors(book), ...P.liveBlockers(book, D.AUTHORS)];
       if (book.status === 'live') {
@@ -863,14 +1185,14 @@
         if (missing.length) errors.push(`Add a ${missing.join(' and a ')} before making it live, or save it as a draft`);
       }
       if (errors.length) throw new RangeError(errors.join('. '));
-      P.save('books', record);
-      const ebook = pendingEbooks.get(form);
-      if (ebook) { P.saveEbook(record.id, ebook); pendingEbooks.delete(form); }
-      if (existing) Object.assign(existing, record);
-      else D.BOOKS.push(record);
-      return savedNote(record.status);
+      await attachFiles(form, record);
+      await P.save('books', record);
+      if (!P.online) { if (existing) Object.assign(existing, record); else D.BOOKS.push(record); }
+      /* A new printed edition has no copies until a print run is received into stock. */
+      const empty = record.status !== 'draft' && ['hardcover', 'paperback'].some((f) => record.prices[f] && !D.outsideSale(record, f) && D.totalStock(record, f) === 0);
+      return empty ? `${savedNote(record.status)}. Printed copies stay out of stock until a print run is received` : savedNote(record.status);
     },
-    author(form) {
+    async author(form) {
       const existing = D.authorById(form.dataset.id);
       const field = (name) => form.elements[name].value.trim();
       const author = {
@@ -882,6 +1204,11 @@
       const renamed = existing && existing.name !== author.name ? D.booksBy(existing) : [];
       const errors = P.authorErrors({ ...author, photo: photoSrc(author) }, D.AUTHORS, renamed.length ? renamed.map((b) => ({ ...b, author: author.name })) : D.BOOKS);
       if (errors.length) throw new RangeError(errors.join('. '));
+      if (P.online) {
+        if (form.dataset.cover) author.photo = (await upload('photo', author.id, await (await fetch(form.dataset.cover)).blob())).url;
+        await P.save('authors', author);
+        return savedNote(author.status);
+      }
       P.save('authors', author);
       /* Books point to their author by name, so a new name is carried to each of them. */
       renamed.forEach((b) => { b.author = author.name; P.save('books', b); });
@@ -897,17 +1224,30 @@
       A.rejectReturn(store.orders.find((o) => o.id === form.dataset.id), form.elements.reason.value);
       return 'Return rejected';
     },
-    profile(form) {
+    async profile(form) {
+      if (P.online) {
+        await P.send('PATCH', 'me', { body: { name: form.elements.name.value } });
+        server.name = form.elements.name.value.trim();
+        Object.assign(me, { name: server.name });
+        return 'Your name is updated';
+      }
       A.rename(store.staff, me.id, form.elements.name.value);
       return 'Your name is updated';
     },
-    role(form) {
-      const role = A.defineRole({ label: form.elements.label.value, permissions: [...form.querySelectorAll('input[name=permission]:checked')].map((i) => i.value) });
+    async role(form) {
+      const wanted = { label: form.elements.label.value, permissions: [...form.querySelectorAll('input[name=permission]:checked')].map((i) => i.value) };
+      if (P.online) { await P.send('POST', 'roles', { body: wanted }); return `${wanted.label.trim()} role created`; }
+      const role = A.defineRole(wanted);
       saveRoles();
       return `${role.label} role created`;
     },
-    invite(form) {
+    async invite(form) {
       const role = form.elements.role.value;
+      if (P.online) {
+        const name = form.elements.name.value.trim();
+        await P.send('POST', 'staff', { body: { name, email: form.elements.email.value, role, ...(role === 'author' ? { authorId: form.elements.authorId.value } : {}) } });
+        return `${name} added. They have been sent an email`;
+      }
       const person = A.invite(store.staff, { name: form.elements.name.value, email: form.elements.email.value, role, authorId: role === 'author' ? form.elements.authorId.value : '' });
       return `${person.name} added`;
     },
@@ -936,12 +1276,17 @@
       signIn(pending);
       return '';
     },
-    move(form) {
+    async move(form) {
       const book = D.bookById(form.dataset.id);
+      if (P.online) {
+        const at = (name) => (D.WAREHOUSES[Number(form.elements[name].value)] || {}).id;
+        await P.send('POST', 'stock-moves', { body: { bookId: book.id, format: ui.stock.format, from: at('from'), to: at('to'), qty: Number(form.elements.qty.value) } });
+        return 'Stock moved';
+      }
       A.transfer(book.stock, ui.stock.format, Number(form.elements.from.value), Number(form.elements.to.value), Number(form.elements.qty.value));
       return 'Stock moved';
     },
-    offer(form) {
+    async offer(form) {
       const code = form.elements.code.value.trim().toUpperCase();
       const kind = form.elements.kind.value;
       const value = Number(form.elements.value.value);
@@ -953,8 +1298,12 @@
       const endsOn = form.elements.ends.value;
       if (endsOn && new Date(`${endsOn}T23:59`) < D.TODAY) throw new RangeError('The end date is in the past');
       const ends = endsOn ? day(endsOn) : 'No end date';
-      const terms = { kind, rate: kind === 'percent' ? value / 100 : 0, amount: kind === 'amount' ? value : 0, minOrder, subject };
+      const terms = { kind, rate: kind === 'percent' ? value / 100 : 0, amount: kind === 'amount' ? value : 0, minOrder, subject, firstOrder: Boolean(form.elements.firstOrder && form.elements.firstOrder.checked) };
       const offer = { code, ...terms, detail: P.describeOffer(terms).detail, used: 0, ends, active: true, endsOn, promote: false };
+      if (P.online) {
+        await publishOffer({ ...offer, promote: form.elements.promote.checked }, true);
+        return form.elements.promote.checked ? `${code} is live, and shown on the website` : `${code} is live at the store`;
+      }
       publishOffer(offer);
       store.offers.unshift(offer);
       if (form.elements.promote.checked) showOnWebsite(code);
@@ -1000,14 +1349,18 @@
       <p class="sheet-note">Prices include GST. Tax rates and HSN codes to be confirmed by your accountant before use.</p></article>`;
   }
 
-  function slipSheet(o) {
-    const from = warehouse(o.warehouse);
+  /* One slip for each warehouse the order leaves from. Cash is collected with the first parcel only. */
+  const slipSheets = (o) => shipsFrom(o).map((id, i, all) => slipSheet(o, id, i, all.length)).join('');
+  function slipSheet(o, id, at, parcels) {
+    const from = warehouse(id);
+    const parcel = o.shipments ? o.shipments.find((p) => p.warehouseId === id) : o.shipment;
+    const cash = at ? 'Cash is collected with the first parcel' : `<strong>Collect ${money(o.total)} cash</strong>`;
     return `<article class="sheet">
-      <header class="sheet-top"><div><h2>Packing slip</h2><p class="num">Order ${o.id} · ${day(o.placed)}</p></div><div class="sheet-seller"><strong>From ${esc(from.city)}</strong><br>${esc(from.area)}</div></header>
-      <div class="sheet-parties"><div><h3>Deliver to</h3><p class="sheet-big">${address(o)}</p></div>
-        <div><h3>Courier</h3><p>${o.shipment ? `${esc(o.shipment.courier)}<br><span class="num">${esc(o.shipment.tracking)}</span>` : 'Not booked yet'}<br>${o.payment === 'Cash on delivery' ? `<strong>Collect ${money(o.total)} cash</strong>` : 'Paid online'}</p></div></div>
+      <header class="sheet-top"><div><h2>Packing slip</h2><p class="num">Order ${o.id} · ${day(o.placed)}${parcels > 1 ? `<br>Parcel ${at + 1} of ${parcels}` : ''}</p></div><div class="sheet-seller"><strong>From ${esc(from.city)}</strong><br>${esc(from.area)}</div></header>
+      <div class="sheet-parties"><div><h3>Deliver to</h3><p class="sheet-big">${address(o)}${o.phone ? `<br><span class="num">${esc(o.phone)}</span>` : ''}</p></div>
+        <div><h3>Courier</h3><p>${parcel ? `${courierName(parcel.courier)}<br><span class="num">${esc(parcel.tracking)}</span>` : 'Not booked yet'}<br>${o.payment === 'Cash on delivery' ? cash : 'Paid online'}</p></div></div>
       <table><thead><tr><th class="check">Packed</th><th>Book</th><th>Format</th><th class="r">Copies</th></tr></thead>
-        <tbody>${o.lines.filter((l) => l.format !== 'ebook').map((l) => `<tr><td class="check"><span class="tick"></span></td><td>${esc(D.bookById(l.bookId).title)}</td><td>${D.FORMATS[l.format].label}</td><td class="r">${l.qty}</td></tr>`).join('')}</tbody></table></article>`;
+        <tbody>${o.lines.filter((l) => l.format !== 'ebook' && (l.warehouseId || o.warehouse) === id).map((l) => `<tr><td class="check"><span class="tick"></span></td><td>${esc(l.title || D.bookById(l.bookId).title)}</td><td>${D.FORMATS[l.format].label}</td><td class="r">${l.qty}</td></tr>`).join('')}</tbody></table></article>`;
   }
 
   function showDoc(title, sheets) {
@@ -1074,7 +1427,7 @@
     const { page } = route();
     const counts = { orders: countBy('paid'), reviews: pendingReviews(), inbox: store.messages.filter((m) => m.status === 'new').length };
     $('#nav').innerHTML = NAV.map(([group, links]) => [group, links.filter(([id]) => allowed(PAGE_PERMS[id]))]).filter(([, links]) => links.length).map(([group, links]) => `<div class="side-group">${group ? `<h2>${group}</h2>` : ''}${links.map(([id, label, glyph]) => `
-      <a class="side-link" href="#/${id}" ${id === page ? 'aria-current="page"' : ''}>${icon(glyph)}<span class="side-label">${label}</span>${counts[id] ? `<span class="side-count num">${counts[id]}</span>` : ''}</a>`).join('')}</div>`).join('');
+      <a class="side-link" href="#/${id}" ${id === page ? 'aria-current="page"' : ''}>${twoTone(glyph)}<span class="side-label">${label}</span>${counts[id] ? `<span class="side-count num">${counts[id]}</span>` : ''}</a>`).join('')}</div>`).join('');
     applySide();
     /* The list scrolls on its own, so the open page is brought into view. */
     const current = $('#nav [aria-current="page"]');
@@ -1087,6 +1440,7 @@
     $('.who-mark', $('.who')).textContent = initials(me.name);
     $('.who-name').innerHTML = `${esc(me.name)}<small>${A.ROLES[me.role].label}</small>`;
     renderAccount();
+    renderBell();
     subnav = null;
     $('#main').innerHTML = PAGE_VIEWS[page]();
     renderSub(label);
@@ -1110,6 +1464,7 @@
     const { page, params } = route();
     closeNav();
     closeAccount();
+    closeBell();
     if (drawer.open) drawer.close();
     if (page === 'orders') {
       Object.assign(ui.orders, { tab: params.get('tab') || 'all', warehouse: params.get('warehouse') || 'all', q: '' });
@@ -1137,11 +1492,12 @@
   let toastTimer = 0;
   /* ---- activity history: who did what, kept in this browser for the owner ---- */
   const ACTIVITY_KEY = 'if-admin-activity';
-  store.activity = (() => { try { return JSON.parse(localStorage.getItem(ACTIVITY_KEY)) || []; } catch { return []; } })();
+  if (!P.online) store.activity = (() => { try { return JSON.parse(localStorage.getItem(ACTIVITY_KEY)) || []; } catch { return []; } })();
   /* The drawer's title (an order, a book) when one is open, otherwise the page. */
   const whereNow = () => (drawer.open ? ($('.drawer-head h2, h2', drawer) || {}).textContent || '' : (PAGES.find(([id]) => id === route().page) || ['', ''])[1]);
   function recordActivity(what, where) {
-    if (!me || !what) return;
+    /* The server writes its own history, with the change itself. */
+    if (!me || !what || P.online) return;
     window.IFBusiness.logActivity(store.activity, { who: me.name, what, where });
     try { localStorage.setItem(ACTIVITY_KEY, JSON.stringify(store.activity)); } catch { /* full storage: the history still shows for this visit */ }
   }
@@ -1181,7 +1537,8 @@
       /* Everything a customer would need to see the page; the rest can be filled in later. */
       const errors = A.bookErrors(book);
       if (errors.length) throw new RangeError(errors.join('. '));
-      sessionStorage.setItem(P.PREVIEW_KEY, JSON.stringify(record));
+      /* The author goes along: the store does not list one who is still a draft. */
+      sessionStorage.setItem(P.PREVIEW_KEY, JSON.stringify({ ...record, writer: D.authorByName(record.author) }));
       previewDialog.innerHTML = `<header class="preview-bar"><div><strong>${esc(record.title)}</strong><small>How it will look on the store. Nothing is saved or shown to customers.</small></div>
           <div class="preview-devices" role="group" aria-label="Screen size"><button type="button" class="btn" data-action="preview-device" data-device="desktop">${icon('panel')}Computer</button><button type="button" class="btn" data-action="preview-device" data-device="phone">${icon('phone')}Phone</button></div>
           <button type="button" class="icon-btn" data-action="preview-close" aria-label="Close preview">${icon('close')}</button></header>
@@ -1218,29 +1575,43 @@
     'toggle-side': toggleSide,
     close: () => drawer.close(),
     account: () => (accountMenu.hidden ? openAccount() : closeAccount()),
+    bell: toggleBell,
     signout: signOut,
     'signin-demo': (el) => signIn(store.staff.find((p) => p.id === el.dataset.id && p.active)),
     'signin-back': () => showGate(),
     'staff-toggle': (el) => {
       const person = store.staff.find((p) => p.id === el.dataset.id);
+      if (P.online) {
+        return P.send('PATCH', `staff/${person.id}`, { body: { active: !person.active } }).then(() => { render(); toast(`${person.name} is switched ${person.active ? 'off' : 'on'}`); });
+      }
       try {
         A.setActive(store.staff, person.id, !person.active);
       } catch (error) {
         if (!(error instanceof RangeError)) throw error;
         toast(error.message);
-        return;
+        return undefined;
       }
-      if (person.id === me.id && !person.active) { signOut(); return; }
+      if (person.id === me.id && !person.active) { signOut(); return undefined; }
       render();
+      return undefined;
     },
     'doc-close': () => doc.close(),
     'book-preview': (el) => openBookPreview(el.form || $('#book-form')),
     'preview-close': () => $('#preview').close(),
-    'offer-show': (el) => { showOnWebsite(el.dataset.code); render(); toast(`${el.dataset.code} is now shown on the website`); },
+    'offer-show': async (el) => { await showOnWebsite(el.dataset.code); render(); toast(`${el.dataset.code} is now shown on the website`); },
     'books-export': () => downloadFile('inked-feather-books.csv', window.IFBusiness.booksCsv(D.BOOKS), 'text/csv'),
-    'import-apply': () => {
+    'import-apply': async () => {
       if (!importPlan) return;
       const { create, update } = importPlan;
+      if (P.online) {
+        const row = (b, isNew) => ({ id: b.id, isNew, title: b.title, author: b.author, genre: b.genre, pages: b.pages, year: b.year, blurb: b.blurb || '', isbn: b.isbn || '', hsn: b.hsn, sample: b.sample || '', prices: b.prices, status: b.status, ...(b.savedAt ? { savedAt: b.savedAt } : {}) });
+        await P.send('POST', 'import', { body: { books: [...create.map((b) => row(b, true)), ...update.map(({ book }) => row(book, false))] } });
+        importPlan = null;
+        drawer.close();
+        render();
+        toast(`${plural(create.length, 'book')} added, ${update.length} updated`);
+        return;
+      }
       create.forEach((book) => {
         const stock = {};
         Object.keys(book.prices).filter((f) => f !== 'ebook').forEach((f) => { stock[f] = D.WAREHOUSES.map(() => 0); });
@@ -1258,12 +1629,19 @@
       render();
       toast(`${plural(create.length, 'book')} added, ${update.length} updated`);
     },
-    'staff-twostep': (el) => {
+    'staff-twostep': async (el) => {
+      if (P.online) {
+        const person = store.staff.find((p) => p.id === el.dataset.id);
+        await P.send('PATCH', `staff/${person.id}`, { body: { twoStep: !person.twoStep } });
+        render();
+        toast(person.twoStep ? `Two-step sign-in is off for ${person.name}` : `${person.name} will set up an authenticator app at their next sign-in`);
+        return;
+      }
       const person = A.setTwoStep(store.staff, el.dataset.id, !store.staff.find((p) => p.id === el.dataset.id).twoStep);
       render();
       toast(`Two-step sign-in is ${person.twoStep ? 'on' : 'off'} for ${person.name}`);
     },
-    'role-delete': (el) => { A.removeRole(store.staff, el.dataset.key); saveRoles(); render(); toast('Role removed'); },
+    'role-delete': async (el) => { if (P.online) { await P.send('DELETE', `roles/${el.dataset.key}`); render(); toast('Role removed'); return; } A.removeRole(store.staff, el.dataset.key); saveRoles(); render(); toast('Role removed'); },
     'backup-download': () => downloadFile(`inked-feather-backup-${D.TODAY.getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}.json`, JSON.stringify(P.makeBackup()), 'application/json'),
     'restore-apply': () => {
       if (!pendingRestore) return;
@@ -1271,16 +1649,24 @@
       pendingRestore = null;
       location.reload();
     },
-    'ebook-remove': (el) => { P.removeEbook(el.dataset.id); drawers.book(el.dataset.id); toast('E-book file removed'); },
+    'art-colour': (el) => { const form = el.form || $('#book-form'); arts.get(form).color = el.dataset.value; drawArt(form); },
+    'art-clear-picture': (el) => { const form = el.form || $('#book-form'); arts.get(form).image = ''; const input = form.elements.stagepic; if (input) input.value = ''; drawArt(form); },
+    'art-reset': (el) => {
+      const form = el.form || $('#book-form');
+      const state = arts.get(form);
+      Object.assign(state, ART_DEFAULTS);
+      if (state.source) frameCover(form); else drawArt(form);
+    },
+    'ebook-remove': async (el) => { await P.removeEbook(el.dataset.id); if (!P.online) fetch(`/api/files/ebook/${el.dataset.id}`, { method: 'DELETE' }).catch(() => {}); drawers.book(el.dataset.id); toast('E-book file removed'); },
     'preview-device': (el) => setPreviewDevice(el.dataset.device),
     print,
     'doc-credit': (el) => { const o = store.orders.find((x) => x.id === el.dataset.id); showDoc('Credit note', creditSheet(o)); },
     'doc-invoice': (el) => { const o = store.orders.find((x) => x.id === el.dataset.id); showDoc('Invoice', invoiceSheet(o)); },
-    'doc-slip': (el) => { const o = store.orders.find((x) => x.id === el.dataset.id); showDoc('Packing slip', slipSheet(o)); },
+    'doc-slip': (el) => { const o = store.orders.find((x) => x.id === el.dataset.id); showDoc('Packing slip', slipSheets(o)); },
     'bulk-slips': () => {
       const list = store.orders.filter((o) => ui.orders.picked.has(o.id) && packable(o));
       if (!list.length) { toast('None of those orders is waiting to be packed or shipped'); return; }
-      showDoc(`${plural(list.length, 'packing slip')}`, list.map(slipSheet).join(''));
+      showDoc(`${plural(list.length, 'packing slip')}`, list.map(slipSheets).join(''));
     },
     open: (el) => openTarget(el.dataset.target),
     go: (el) => go(el.dataset.go),
@@ -1327,10 +1713,11 @@
       render();
       toast(el.dataset.state === 'approved' ? 'Review approved' : 'Review hidden');
     },
-    'offer-toggle': (el) => {
+    'offer-toggle': async (el) => {
       const offer = store.offers.find((o) => o.code === el.dataset.code);
       if (offer.sample) throw new RangeError('This is a sample code and is not connected to the store');
       if (!offer.active && (offer.expired || (offer.endsOn && new Date(`${offer.endsOn}T23:59`) < D.TODAY))) throw new RangeError('That code has ended. Create a new one.');
+      if (P.online) { await publishOffer({ ...offer, active: !offer.active }); render(); toast(`${offer.code} is ${offer.active ? 'off' : 'on'}`); return; }
       offer.active = !offer.active;
       publishOffer(offer);
       P.applyAdmin(D);
@@ -1338,21 +1725,26 @@
     },
   };
 
-  document.addEventListener('click', (event) => {
+  /* A second tap while the first is still being saved is ignored. */
+  const busy = new WeakSet();
+  document.addEventListener('click', async (event) => {
     const control = event.target.closest('[data-action]');
     if (control) {
       const name = control.dataset.action;
       if (allowed(ACTION_PERMS[name]) || name.startsWith('signin-')) {
         const where = whereNow();
         const before = toasts;
+        if (busy.has(control)) return;
+        busy.add(control);
         try {
-          actions[name](control);
+          const waiting = actions[name](control);
+          if (waiting) await waiting;
           pushLive();
           if (toasts !== before && !name.startsWith('signin-')) recordActivity($('#toast').textContent, where);
         } catch (error) {
           if (!(error instanceof RangeError)) throw error;
           toast(error.message);
-        }
+        } finally { busy.delete(control); }
       }
       else toast('Your role cannot do that');
       return;
@@ -1372,6 +1764,19 @@
     const url = URL.createObjectURL(file);
     const image = new Image();
     image.onerror = () => { URL.revokeObjectURL(url); fail('That image could not be read'); };
+    if (!portrait) {
+      image.onload = () => {
+        const state = arts.get(form);
+        Object.assign(state, { source: image, zoom: 100, panx: 0, pany: 0 });
+        const note = $('#cover-note', form);
+        note.textContent = P.coverAdvice(image.naturalWidth, image.naturalHeight);
+        note.hidden = !note.textContent;
+        $('.error', form).textContent = '';
+        frameCover(form);
+      };
+      image.src = url;
+      return undefined;
+    }
     image.onload = () => {
       /* Cropped to the shape the store uses and kept small, so it fits in browser storage. */
       const [width, height] = portrait ? [480, 480] : [480, 720];
@@ -1392,7 +1797,39 @@
     return undefined;
   }
 
-  document.addEventListener('change', (event) => {
+  /* A backdrop picture is cut to the store's stage shape and kept small. */
+  async function readBackdrop(input) {
+    const file = input.files[0];
+    const form = input.form;
+    const slot = $('.error', form);
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { slot.textContent = 'The picture must be a PNG, JPG or WebP image'; input.value = ''; return; }
+    if (file.size > 8 * 1024 * 1024) { slot.textContent = 'The picture must be under 8 MB'; input.value = ''; return; }
+    const url = URL.createObjectURL(file);
+    try {
+      const image = await loadImage(url);
+      const canvas = document.createElement('canvas');
+      canvas.width = 1280;
+      canvas.height = 1000;
+      const scale = Math.max(1280 / image.naturalWidth, 1000 / image.naturalHeight);
+      canvas.getContext('2d').drawImage(image, (1280 - image.naturalWidth * scale) / 2, (1000 - image.naturalHeight * scale) / 2, image.naturalWidth * scale, image.naturalHeight * scale);
+      arts.get(form).image = canvas.toDataURL('image/jpeg', 0.8);
+      slot.textContent = '';
+      drawArt(form);
+    } catch { slot.textContent = 'That image could not be read'; input.value = ''; }
+    URL.revokeObjectURL(url);
+  }
+
+  /* Sliders and the colour box change the preview as they move. */
+  document.addEventListener('input', async (event) => {
+    const el = event.target;
+    const form = el.form;
+    if (!el.dataset || !el.dataset.art || !form || !arts.has(form)) return;
+    const state = arts.get(form);
+    state[el.dataset.art] = el.type === 'color' ? el.value : Number(el.value);
+    if (['zoom', 'panx', 'pany'].includes(el.dataset.art)) { if (await artSource(form)) frameCover(form); } else drawArt(form);
+  });
+
+  document.addEventListener('change', async (event) => {
     const el = event.target;
     if (el.matches('[data-pick]')) {
       ui.orders.picked[el.checked ? 'add' : 'delete'](el.dataset.pick);
@@ -1410,6 +1847,11 @@
       previewRestore(el);
     } else if (el.id === 'import-file' && el.files && el.files.length) {
       previewImport(el);
+    } else if (el.name === 'samplefile' && el.files && el.files.length) {
+      $('.error', el.form).textContent = '';
+      fillFreePages(el.form, el.files[0]);
+    } else if (el.name === 'stagepic' && el.files && el.files.length) {
+      readBackdrop(el);
     } else if (el.name === 'ebookfile' && el.files && el.files.length) {
       readEbook(el);
     } else if ((el.name === 'cover' || el.name === 'photo') && el.files && el.files.length) {
@@ -1418,7 +1860,8 @@
       el.form.elements.hsn.value = A.hsnFor(el.value);
     } else if (el.matches('[data-role]') && allowed('staff')) {
       try {
-        A.setRole(store.staff, el.dataset.role, el.value);
+        if (P.online) await P.send('PATCH', `staff/${el.dataset.role}`, { body: { role: el.value } });
+        else A.setRole(store.staff, el.dataset.role, el.value);
         toast('Role changed');
       } catch (error) {
         if (!(error instanceof RangeError)) throw error;
@@ -1445,16 +1888,19 @@
     }
   });
 
-  document.addEventListener('submit', (event) => {
+  document.addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.target;
     const kind = form.dataset.form;
     const handler = forms[kind];
     const signing = kind.startsWith('signin-');
-    if (!handler || (!signing && !allowed(FORM_PERMS[kind]))) return;
+    if (!handler || (!signing && !allowed(FORM_PERMS[kind])) || busy.has(form)) return;
+    busy.add(form);
+    const send = form.querySelector('[type=submit]') || (form.id && document.querySelector(`[type=submit][form="${form.id}"]`));
+    if (send) send.disabled = true;
     try {
       const where = whereNow();
-      const message = handler(form);
+      const message = await handler(form);
       if (signing) return;
       pushLive();
       recordActivity(message, where);
@@ -1466,6 +1912,9 @@
       const slot = $('.error', form);
       slot.textContent = error.message;
       slot.scrollIntoView({ block: 'nearest' });
+    } finally {
+      busy.delete(form);
+      if (send) send.disabled = false;
     }
   });
 
@@ -1505,8 +1954,15 @@
     PAGE_VIEWS, NAV, PAGES, PAGE_PERMS, ACTION_PERMS, FORM_PERMS, DRAWER_PERMS, drawers, forms, actions, LISTS, EXTRA_TASKS, EXTRA_SEARCH,
   });
 
+  if (P.online) {
+    window.IFServer.changed = () => { takeFromServer(); ui.orders.picked.forEach((id) => { if (!store.orders.some((o) => o.id === id)) ui.orders.picked.delete(id); }); me = meFromServer(); $('.who-name').innerHTML = `${esc(me.name)}<small>${A.ROLES[me.role].label}</small>`; };
+    $('.side-foot p').textContent = 'Everything here is saved on the shop’s own server.';
+    window.IFLiveOrders({ A, D, P, store, ui, esc, courierName, courierOptions, payName, money, day, time, thumb, textField, showDrawer, allowed, toast, render, statusTag, warehouse, billable, packable, drawers, forms, actions, DRAWER_PERMS, FORM_PERMS, ACTION_PERMS });
+    window.IFLiveReaders({ B: window.IFBusiness, D, P, store, ui, esc, money, day, time, thumb, head, tabs, searchField, showDrawer, allowed, toast, render, PAGE_VIEWS, LISTS, drawers, forms, actions, ACTION_PERMS });
+    window.IFLiveBusiness({ A, D, P, me: () => me, store, ui, esc, money, day, icon, head, tabs, select, thumb, textField, showDrawer, closeDrawer: () => drawer.close(), showDoc, allowed, toast, render, PAGE_VIEWS, LISTS, drawers, forms, actions, ACTION_PERMS, FORM_PERMS });
+  }
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-  $('.side-store').innerHTML = `${icon('external')}<span class="side-label">View storefront</span>`;
+  $('.side-store').innerHTML = `${twoTone('external')}<span class="side-label">View storefront</span>`;
   $('.bar-menu').innerHTML = icon('menu');
   $('.bar-collapse').innerHTML = icon('panel');
   $('.bar-search').innerHTML = `${icon('search')}<span>Search orders, books and pages</span><kbd>${isMac ? '⌘' : 'Ctrl'} K</kbd>`;

@@ -276,8 +276,9 @@
 
   const lineKey = (l) => `${l.bookId}|${l.format}`;
 
-  /* The order discount shared across lines by value, the last line taking the rounding. Reports use the same sharing. */
+  /* Orders from the real server say what each line's discount is. Sample orders share it by value, the last line taking the rounding. */
   function netLines(order) {
+    if (order.lines.every((l) => Number.isFinite(l.discount))) return order.lines.map((l) => ({ ...l, value: l.unit * l.qty - l.discount }));
     let left = order.discount || 0;
     return order.lines.map((line, i) => {
       const gross = line.unit * line.qty;
@@ -310,6 +311,8 @@
 
   /* What accounts still has to send back on this order. */
   function amountToRefund(order) {
+    /* The real server says what is owed. */
+    if (order.owed !== undefined) return order.owed;
     if (order.status === 'cancelled') return order.refundOwed || 0;
     return order.status === 'return_received' ? refundDue(order) : 0;
   }
@@ -351,7 +354,8 @@
 
   function lowStock(books, threshold = LOW_STOCK) {
     const rows = [];
-    books.filter((b) => b.status !== 'draft').forEach((book) => Object.entries(book.stock).forEach(([format, copies]) => copies.forEach((count, warehouse) => {
+    /* Printed copies sold on another website are not ours to run out of. */
+    books.filter((b) => b.status !== 'draft' && !(b.sales && b.sales.print)).forEach((book) => Object.entries(book.stock).forEach(([format, copies]) => copies.forEach((count, warehouse) => {
       if (count < threshold) rows.push({ bookId: book.id, format, warehouse, copies: count });
     })));
     return rows.sort((a, b) => a.copies - b.copies);
@@ -442,7 +446,8 @@
     const cash = { amount, fee: 0, net: amount };
     if (order.remittance) return { state: 'received', ...cash };
     if (!['delivered', 'return_requested', 'return_approved', 'return_received', 'refunded'].includes(order.status)) return { state: 'to_collect', ...cash };
-    return { state: age - DELIVERY_DAYS > REMIT_DAYS ? 'overdue' : 'with_courier', ...cash };
+    const held = order.deliveredAt ? daysSince(order.deliveredAt, today) : age - DELIVERY_DAYS;
+    return { state: held > REMIT_DAYS ? 'overdue' : 'with_courier', ...cash };
   }
 
   function recordRemittance(orders, { amount, reference }) {
@@ -501,7 +506,7 @@
       const rate = TAX[hsn] ? TAX[hsn].rate : 0;
       const amount = gross - off;
       const taxable = round(amount / (1 + rate));
-      return { bookId: line.bookId, title: book.title, format: line.format, qty: line.qty, unit: line.unit, discount: off, hsn, rate, amount, taxable, tax: round(amount - taxable) };
+      return { bookId: line.bookId, title: line.title || book.title, format: line.format, qty: line.qty, unit: line.unit, discount: off, hsn, rate, amount, taxable, tax: round(amount - taxable) };
     });
     const warehouse = order.warehouse && D.warehouseById ? D.warehouseById(order.warehouse) : null;
     const from = order.warehouse ? (warehouse && warehouse.state) || WAREHOUSE_STATE[order.warehouse] || WAREHOUSE_STATE.del : WAREHOUSE_STATE.del;
@@ -541,7 +546,7 @@
     FLOW, CANCELLABLE, LOW_STOCK, COURIERS, RETURN_REASONS, TAX, SELLER, ROLES, FEES,
     can, setRole, setActive, setTwoStep, rename, invite, PERMISSION_LABELS, PERMISSIONS, defineRole, removeRole, payment, recordRemittance,
     createStore, nextStatus, advance, ship, cancel, approveReturn, rejectReturn, closeReturn, markUndelivered, receiveReturn, refundDue, amountToRefund, refund, netLines, returnedLines, isPartialReturn, creditNote,
-    transfer, restock, lowStock, hsnFor, validIsbn, bookErrors, missingToPublish, invoice,
+    transfer, restock, lowStock, hsnFor, validIsbn, bookErrors, missingToPublish, invoice, WAREHOUSE_STATE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.IFAdmin = api;

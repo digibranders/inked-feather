@@ -87,7 +87,7 @@
     /* Every non-flowing page, written once. */
     const plates = {
       title: () => el('rd-pg rd-plate', `<small>${esc(book.genre)}</small><b>${esc(book.title)}</b><small>${esc(book.author)}</small><small class="rd-press">Inked Feather Publication</small>`),
-      imprint: () => el('rd-pg rd-foot', `<p>First published ${book.year} by Inked Feather Publication.</p><p>© ${esc(book.author)}. All rights reserved.</p><p>This is a sample edition for a design mockup.</p>`),
+      imprint: () => el('rd-pg rd-foot', sample.imprint ? sample.imprint.map((line) => `<p>${esc(line)}</p>`).join('') : `<p>First published ${book.year} by Inked Feather Publication.</p><p>© ${esc(book.author)}. All rights reserved.</p><p>This is a sample edition for a design mockup.</p>`),
       dedication: () => el('rd-pg rd-plate', `<i>${esc(sample.dedication)}</i>`),
       contents: () => el('rd-pg', `<h4 class="rd-head">Contents</h4><ol class="rd-contents">${sample.chapters.map((c, i) => `<li><span>${esc(c)}</span><span>${[1, 23, 58, 91][i]}</span></li>`).join('')}</ol>`),
       blank: () => el('rd-pg'),
@@ -169,7 +169,12 @@
       const wasOfferOn = Boolean(refs.offer?.classList.contains('on'));
       refs.clip.querySelector('.rd-offer')?.remove();
       refs.offer = el('rd-offer', `<small>The free pages end here</small><b>Keep reading</b><span class="rd-offer-by">${U.face(book.author)}<span>${esc(book.title)}, by ${esc(book.author)}</span></span><div class="rd-buy">${Object.entries(book.prices)
-        .map(([f, price]) => `<button type="button" class="btn ${f === 'paperback' ? 'btn-solid' : 'btn-line'}" data-action="buy-from-reader" data-book="${book.id}" data-format="${f}">${esc(D.FORMATS[f].label)}, ${money(price)}</button>`).join('')}</div>`);
+        .map(([f, price]) => {
+          const classes = `btn ${f === 'paperback' ? 'btn-solid' : 'btn-line'}`;
+          const out = D.outsideSale(book, f);
+          if (out) return `<a class="${classes}${out.shop ? ` shop-${out.shop}` : ''}" href="${esc(out.url)}" target="_blank" rel="noopener noreferrer">${U.shopMark(out.shop)}${esc(D.FORMATS[f].label)} on ${esc(out.label)}</a>`;
+          return `<button type="button" class="${classes}" data-action="buy-from-reader" data-book="${book.id}" data-format="${f}">${esc(D.FORMATS[f].label)}, ${money(price)}</button>`;
+        }).join('')}</div>`);
       refs.clip.appendChild(refs.offer);
       refs.book.append(el('rd-base rd-l'), el('rd-base rd-r'));
       refs.book.children[0].appendChild(face('rd-lp', make(under, 'lp', w, h)));

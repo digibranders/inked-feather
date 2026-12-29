@@ -64,7 +64,7 @@
   const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   function normalisePhone(value) {
     const digits = String(value || '').replace(/\D/g, '');
-    const local = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+    const local = digits.replace(/^(?:91|0)(?=\d{10}$)/, '');
     return /^[6-9]\d{9}$/.test(local) ? local : '';
   }
   const normaliseEmail = (value) => (EMAIL.test(String(value || '').trim()) ? String(value).trim().toLowerCase() : '');
@@ -93,6 +93,8 @@
     const clean = lines.map((l) => {
       const book = D.bookById(l.bookId);
       if (!book || !book.prices[l.format]) throw new ApiError('not_found', 'A book in your cart no longer exists.', 404);
+      const elsewhere = D.outsideSale(book, l.format);
+      if (elsewhere) throw new ApiError('sold_elsewhere', `${book.title} is sold on ${elsewhere.label} in this format. Remove it from your cart.`, 409);
       const qty = Math.max(1, Math.min(10, Math.floor(Number(l.qty) || 1)));
       return { bookId: book.id, format: l.format, qty: l.format === 'ebook' ? 1 : qty };
     });
@@ -229,8 +231,10 @@
     if (identity !== 'phone') profile.phone = mobile;
   }
 
+  /* A landmark and a state are kept when given. The real server asks for the state; here an older saved address may have none. */
+  const whereabouts = (address) => Object.fromEntries(['landmark', 'state'].map((k) => [k, String(address[k] || '').trim()]).filter(([, v]) => v));
   const cleanAddress = (address) => ({
-    line1: address.line1.trim(), line2: String(address.line2 || '').trim(), city: address.city.trim(), pincode: String(address.pincode),
+    line1: address.line1.trim(), line2: String(address.line2 || '').trim(), city: address.city.trim(), pincode: String(address.pincode), ...whereabouts(address),
   });
   const sameAddress = (a, b) => ['line1', 'line2', 'city', 'pincode'].every((k) => a[k].toLowerCase() === b[k].toLowerCase());
   const nextId = (addresses) => `a${addresses.reduce((top, a) => Math.max(top, Number(a.id.slice(1))), 0) + 1}`;
@@ -251,6 +255,7 @@
       throw new ApiError('too_many', `You can save up to ${MAX_ADDRESSES} addresses. Remove one first.`, 409);
     }
     const saved = existing || { id: nextId(profile.addresses), isDefault: false };
+    ['landmark', 'state'].forEach((k) => delete saved[k]);
     Object.assign(saved, cleanAddress(input));
     if (!existing) profile.addresses.push(saved);
     keepOneDefault(profile.addresses, isDefault ? saved.id : null);
@@ -328,7 +333,7 @@
       subtotal: priced.subtotal, shipping: priced.shipping, discount: priced.discount, total: priced.total,
       coupon: priced.coupon.code,
       contact: { name: contact.name.trim(), email: contact.email.trim(), phone },
-      address: physical ? { line1: address.line1.trim(), line2: (address.line2 || '').trim(), city: address.city.trim(), pincode: address.pincode } : null,
+      address: physical ? { line1: address.line1.trim(), line2: (address.line2 || '').trim(), city: address.city.trim(), pincode: address.pincode, ...whereabouts(address) } : null,
       payment: { method: paymentMethod, status: cod ? 'cash_on_delivery' : 'pending', gatewayOrderId: cod ? null : `gw_${id}` },
       /* Signed in, the order belongs to that account, even if another number or email is given for delivery. */
       owner: { guestId: db.session.guestId, phone: db.session.phone || phone, email: db.session.email || normaliseEmail(contact.email) },
@@ -446,6 +451,25 @@
     already_requested: 'A return has already been requested for this book.',
   };
 
+  /* Where the money goes for a book paid for in cash. The real server has the same rules in web/lib/server/refund-to.ts. */
+  function readRefundTo(input) {
+    const given = Object(input);
+    const packed = (value) => String(value || '').replace(/\s/g, '');
+    const fields = {};
+    if (given.kind === 'bank') {
+      const name = String(given.name || '').trim().replace(/\s+/g, ' ');
+      const account = packed(given.account).replace(/-/g, '');
+      const ifsc = packed(given.ifsc).toUpperCase();
+      if (name.length < 2 || name.length > 80) fields.accountName = 'Enter the name on the account.';
+      if (!/^\d{9,18}$/.test(account)) fields.account = 'Enter the account number: 9 to 18 digits.';
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) fields.ifsc = 'Enter the IFSC code, like HDFC0001234.';
+      return { where: `bank account ending ${account.slice(-4)}`, fields };
+    }
+    const upi = packed(given.upi).toLowerCase();
+    if (!/^[a-z0-9._-]{2,100}@[a-z][a-z0-9]{1,63}$/.test(upi)) fields.upi = 'Enter your UPI ID, like name@okaxis.';
+    return { where: `UPI ID ${upi.slice(0, 2)}***${upi.slice(upi.indexOf('@'))}`, fields };
+  }
+
   const deliveredAt = (order) => (order.events.slice().reverse().find((e) => e.status === 'delivered') || {}).at;
 
   function returnState(db, order, line) {
@@ -469,7 +493,7 @@
     return { eligible, requests: clone(db.returns.filter((r) => ids.has(r.orderId))) };
   }
 
-  async function requestReturn({ orderId, bookId, reason, note = '' } = {}) {
+  async function requestReturn({ orderId, bookId, reason, note = '', refundTo } = {}) {
     await pause('write');
     const db = read();
     const order = db.orders.find((o) => o.id === orderId);
@@ -483,10 +507,12 @@
     const text = String(note || '').trim();
     if (text.length > 300) fields.note = 'Keep this under 300 characters.';
     else if (reason === 'other' && text.length < 5) fields.note = 'Tell us a little more.';
+    const cash = order.payment.method === 'COD' ? readRefundTo(refundTo) : { where: '', fields: {} };
+    Object.assign(fields, cash.fields);
     if (Object.keys(fields).length) throw new ApiError('invalid', 'Please check the highlighted details.', 422, fields);
     const request = {
       id: `RT-${db.returnSeq}`, orderId, bookId, format: line.format, qty: line.qty, reason, reasonLabel: RETURN_REASONS[reason], note: text, status: 'requested', createdAt: now(),
-      refund: { amount: line.total, to: order.payment.method === 'COD' ? 'upi_or_bank' : 'original' },
+      refund: { amount: line.total, to: order.payment.method === 'COD' ? 'upi_or_bank' : 'original', where: cash.where },
       events: [{ status: 'requested', at: now() }],
     };
     db.returnSeq += 1;
@@ -520,7 +546,7 @@
     const seen = new Set();
     return db.orders
       .filter((o) => isMine(o, db.session) && LIBRARY_STATUSES.includes(o.status))
-      .flatMap((o) => o.lines.filter((l) => l.format === 'ebook').map((l) => ({ bookId: l.bookId, orderId: o.id, boughtAt: o.createdAt, formats: EBOOK_FORMATS })))
+      .flatMap((o) => o.lines.filter((l) => l.format === 'ebook').map((l) => ({ bookId: l.bookId, orderId: o.id, boughtAt: o.createdAt, formats: root.IFPublish ? root.IFPublish.ebookKinds(l.bookId) : EBOOK_FORMATS })))
       .filter((item) => !seen.has(item.bookId) && seen.add(item.bookId));
   }
 
@@ -537,7 +563,11 @@
     if (!book || !items.some((i) => i.bookId === bookId)) throw new ApiError('not_owned', 'You have not bought this e-book.', 403);
     /* The file the publisher uploaded in the admin, when there is one. */
     const real = root.IFPublish && root.IFPublish.ebookFile(bookId);
-    if (real) return { filename: real.name, mime: real.mime, dataUrl: real.data };
+    if (real) {
+      /* Named after the book, with the file's own ending, whatever the publisher called the file. */
+      const filename = `${book.title.replace(/[^\p{L}\p{N} ’'-]+/gu, '').trim() || bookId}${/\.pdf$/i.test(real.name) ? '.pdf' : '.epub'}`;
+      return real.url ? { filename, mime: real.mime, url: real.url } : { filename, mime: real.mime, dataUrl: real.data };
+    }
     return {
       filename: `${bookId}-demo.txt`, mime: 'text/plain',
       content: `${book.title}\nby ${book.author}\n\nThis is a demo copy. The real e-book file will be supplied by the publisher.\n`,
@@ -576,7 +606,7 @@
     const mine = read().reviews.filter((r) => r.bookId === bookId && !r.hidden);
     const distribution = seed.distribution.map((d) => ({ ...d, count: d.count + mine.filter((r) => r.rating === d.rating).length }));
     const ratingCount = seed.ratingCount + mine.length;
-    const average = Number((distribution.reduce((s, d) => s + d.rating * d.count, 0) / ratingCount).toFixed(1));
+    const average = ratingCount ? Number((distribution.reduce((s, d) => s + d.rating * d.count, 0) / ratingCount).toFixed(1)) : 0;
     const added = mine.map((r) => ({
       rating: r.rating, title: r.title, text: r.text, reviewer: r.reviewer, date: r.createdAt.slice(0, 10), dateLabel: dateLabel(r.createdAt), helpful: 0, verified: true,
     }));
@@ -667,6 +697,27 @@
     return { id: entry.id };
   }
 
+  /* ---- "email me when it is back", for a sold-out edition ---- */
+  async function askWhenBack({ bookId, format, email } = {}) {
+    await pause('write');
+    const book = D.bookById(bookId);
+    if (!book || format === 'ebook' || !book.prices[format]) throw new ApiError('not_found', 'That edition does not exist.', 404);
+    const to = normaliseEmail(email);
+    if (!to) throw new ApiError('invalid', 'Please check the highlighted details.', 422, { email: 'Enter an email such as name@example.com.' });
+    if (D.totalStock(book, format) > 0) throw new ApiError('in_stock', 'Good news: this book is back in stock. Reload the page to buy it.', 409);
+    const db = read();
+    db.stockAlerts = db.stockAlerts || [];
+    if (!db.stockAlerts.some((a) => a.bookId === bookId && a.format === format && a.email === to)) db.stockAlerts.push({ bookId, format, email: to, createdAt: now() });
+    write(db);
+    return { saved: true };
+  }
+
+  async function joinNewsletter(email) {
+    await pause('write');
+    if (!normaliseEmail(email)) throw new ApiError('invalid', 'Please check the highlighted details.', 422, { email: 'Enter an email such as name@example.com.' });
+    return { sent: true };
+  }
+
   const api = {
     ApiError, DEMO_OTP, RESEND_SECONDS, RETURN_DAYS, RETURN_REASONS, CANCEL_REASONS, setLatency, setClock, reset,
     /* Test helper: behaves like clearing cookies, so the next caller is a different browser. */
@@ -683,6 +734,8 @@
     library: { list: listLibrary, download: downloadEbook },
     contact: { send: sendMessage, topics: MESSAGE_TOPICS },
     searches: { record: recordSearch },
+    stockAlerts: { ask: askWhenBack },
+    newsletter: { join: joinNewsletter },
     /* Reads and writes the whole mock database. For tests and for the admin preview, never for the store's screens. */
     dev: { read, write },
     feedback: { send: sendFeedback, topics: FEEDBACK_TOPICS },

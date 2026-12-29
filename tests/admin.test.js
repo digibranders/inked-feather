@@ -218,3 +218,58 @@ test('two-step sign-in can be switched on for a person', () => {
   assert.equal(A.setTwoStep(staff, 's2', false).twoStep, false);
   assert.throws(() => A.setTwoStep(staff, 'nobody', true), /team/);
 });
+
+test('for an order from the server, the money still owed is the server’s own figure', () => {
+  assert.equal(A.amountToRefund(order('return_received', { owed: 120, total: 500 })), 120);
+  assert.equal(A.amountToRefund(order('delivered', { owed: 0 })), 0);
+});
+
+test('courier cash is late a week after the parcel was really delivered', () => {
+  const today = new Date('2026-12-28T00:00:00');
+  const cash = (deliveredAt) => A.payment(order('delivered', { payment: 'Cash on delivery', placed: '2026-12-01T10:00:00', deliveredAt }), today).state;
+  assert.equal(cash('2026-12-24T10:00:00'), 'with_courier');
+  assert.equal(cash('2026-12-15T10:00:00'), 'overdue');
+});
+
+test('an invoice keeps the title the book had when it was sold', () => {
+  const sold = { id: 'IF-1', placed: '2026-12-28T10:00:00', state: 'Goa', warehouse: 'bom', discount: 0, subtotal: 100, shipping: 0, total: 100, lines: [{ bookId: 'gone', title: 'An Old Title', format: 'paperback', qty: 1, unit: 100 }] };
+  assert.equal(A.invoice(D, sold).lines[0].title, 'An Old Title');
+});
+
+test('every courier has a logo, and every logo the admin names is a real file', () => {
+  const { readFileSync, existsSync } = require('node:fs');
+  const { join } = require('node:path');
+  const { COURIERS } = require('../site/admin/model.js');
+  const folder = join(__dirname, '../site/admin');
+  const source = readFileSync(join(folder, 'admin.js'), 'utf8');
+  for (const courier of COURIERS) assert.match(source, new RegExp(`'${courier}': '\\.\\./assets/couriers/`), courier);
+  const logos = [...source.matchAll(/'(\.\.\/assets\/(?:couriers|pay)\/[^']+)'/g)].map((m) => m[1]);
+  assert.ok(logos.length >= 9);
+  for (const logo of logos) assert.ok(existsSync(join(folder, logo)), logo);
+});
+
+test('every sidebar icon has a second colour', () => {
+  const { readFileSync, readdirSync } = require('node:fs');
+  const { join } = require('node:path');
+  const folder = join(__dirname, '..', 'site', 'admin');
+  const window = {};
+  new Function('window', readFileSync(join(folder, 'icons.js'), 'utf8'))(window);
+  const { PATHS, TONES, twoTone } = window.IFIcons;
+  /* A sidebar link is written as [page, label, icon] in admin.js, and as link(page, icon) in the other files. */
+  const source = readdirSync(folder).filter((f) => f.endsWith('.js')).map((f) => readFileSync(join(folder, f), 'utf8')).join('\n');
+  const used = [...source.matchAll(/(?:\['[a-z-]+', '[A-Z][^']*', |\blink\('[a-z-]+', )'([a-z]+)'[\])]/g)].map((m) => m[1]).filter((name) => PATHS[name]);
+  assert.ok(used.length >= 20, String(used.length));
+  for (const name of [...used, 'external']) {
+    assert.ok(TONES[name], name);
+    assert.match(twoTone(name), /class="tone-(?:fill|line)"/, name);
+  }
+});
+
+test('printed copies sold on another website are never counted as running low', () => {
+  const books = [
+    { id: 'here', status: 'live', stock: { paperback: [0, 3] } },
+    { id: 'away', status: 'live', stock: { paperback: [0, 0] }, sales: { print: { url: 'https://www.amazon.in/dp/1' } } },
+    { id: 'ebook-away', status: 'live', stock: { paperback: [1, 90] }, sales: { ebook: { url: 'https://www.amazon.in/dp/2' } } },
+  ];
+  assert.deepEqual([...new Set(require('../site/admin/model.js').lowStock(books, 15).map((r) => r.bookId))].sort(), ['ebook-away', 'here']);
+});

@@ -5,9 +5,10 @@
 
   const OWN = /^\/(?!admin(\/|$)|assets\/|js\/|css\/|vendor\/|_next\/|api\/)/;
 
+  /* The part after "?" is left out: a link from WhatsApp or Instagram adds its own, and the page is the same one. */
   const hash = () => {
     const path = root.location.pathname.replace(/\/+$/, '') || '/';
-    return `#${path}${root.location.search}`;
+    return `#${path}`;
   };
   let last = hash();
 
@@ -30,7 +31,7 @@
 
   /* Old links of the form /#/book/salt-road open the matching real address. */
   if (root.location.pathname === '/' && /^#\/./.test(root.location.hash)) {
-    root.history.replaceState(root.history.state, '', root.location.hash.slice(1));
+    root.history.replaceState(root.history.state, '', `${root.location.hash.slice(1)}${root.location.search}`);
     last = hash();
   }
 

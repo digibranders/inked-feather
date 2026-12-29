@@ -8,7 +8,7 @@
   const FREE_SHIPPING_FROM = 499;
   const SHIPPING_FEE = 49;
   /* The offer the website advertises. The admin can swap it for another code, so the wording follows it. */
-  const OFFER = { code: 'FIRSTPAGE10', rate: 0.10, kind: 'percent', headline: '10% off', scope: 'your first order' };
+  const OFFER = { code: 'FIRSTPAGE10', rate: 0.10, kind: 'percent', headline: '10% off', scope: 'your first order', firstOrder: true };
   const DEFAULT_OFFER = { ...OFFER };
 
   const FORMATS = {
@@ -171,7 +171,63 @@
       prices: { paperback: 399, ebook: 199 }, stock: { paperback: [19, 164, 95, 142] } },
   ];
 
+  /* Newest first: by year, then books the publisher added, the latest save first. */
+  const isAdded = (b) => Boolean(b.added) || b.seed === 0;
+  const newestFirst = (a, b) => b.year - a.year || Number(Boolean(b.latest)) - Number(Boolean(a.latest)) || Number(isAdded(b)) - Number(isAdded(a)) || String(b.addedAt || '').localeCompare(String(a.addedAt || ''));
+
+  /* A book's rating from how many gave 1, 2, 3, 4 and 5 stars. */
+  function ratingFrom(counts) {
+    const ratingCount = counts.reduce((sum, n) => sum + n, 0);
+    const average = ratingCount ? Number((counts.reduce((sum, n, i) => sum + n * (i + 1), 0) / ratingCount).toFixed(1)) : 0;
+    return { average, ratingCount, reviewCount: ratingCount, distribution: [5, 4, 3, 2, 1].map((rating) => ({ rating, count: counts[rating - 1] })), isDemo: false, reviews: [] };
+  }
+
+  /* A publisher may sell an edition on another website. Printed copies and the e-book are chosen separately. */
+  const SHOPS = { amazon: { name: 'Amazon', address: /(^|\.)(amazon\.[a-z.]+|amzn\.(in|to))$/ }, flipkart: { name: 'Flipkart', address: /(^|\.)flipkart\.com$/ } };
+  /* What the publisher may choose: a shop with its own colours, or 'other' for ours. Left unset, the address decides. */
+  const SHOP_CHOICES = [...Object.keys(SHOPS), 'other'];
+  const saleGroup = (format) => (format === 'ebook' ? 'ebook' : 'print');
+
+  /* A full web address with no sign-in details in it, or ''. Anything else is never turned into a link. */
+  function webAddress(text) {
+    try {
+      const url = new URL(String(text || '').trim());
+      return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password ? url.href : '';
+    } catch { return ''; }
+  }
+
+  /* Where this format is bought when it is not bought here, or null. */
+  function outsideSale(book, format) {
+    const saved = book && book.sales && book.sales[saleGroup(format)];
+    const url = saved ? webAddress(saved.url) : '';
+    if (!url) return null;
+    const host = new URL(url).hostname.replace(/^www\./, '');
+    const found = Object.keys(SHOPS).find((key) => SHOPS[key].address.test(host)) || '';
+    const chosen = SHOP_CHOICES.includes(saved.shop) ? saved.shop : '';
+    /* '' means a shop with no colours of its own here, so the button wears ours. */
+    const shop = chosen === 'other' ? '' : chosen || found;
+    const known = SHOPS[shop] || SHOPS[found];
+    return { url, label: String(saved.label || '').trim().slice(0, 30) || (known ? known.name : host), shop };
+  }
+
+  /* The saved links, keeping only real web addresses. Undefined when there are none. */
+  function cleanSales(raw) {
+    const kept = {};
+    for (const group of ['print', 'ebook']) {
+      const url = raw && raw[group] ? webAddress(raw[group].url) : '';
+      if (!url) continue;
+      kept[group] = { url, label: String(raw[group].label || '').trim().slice(0, 30), ...(SHOP_CHOICES.includes(raw[group].shop) ? { shop: raw[group].shop } : {}) };
+    }
+    return Object.keys(kept).length ? kept : undefined;
+  }
+
   function reviewData(book) {
+    /* Real readers have rated it, so there are no samples. */
+    if (book.ratings) return ratingFrom(book.ratings);
+    /* A book the publisher added has no readers yet. Books saved before the flag existed all have seed 0. */
+    if (book.added || book.seed === 0) {
+      return ratingFrom([0, 0, 0, 0, 0]);
+    }
     const seed = Number.isInteger(book.seed) ? book.seed : [...book.id].reduce((sum, char) => sum + char.charCodeAt(0), 0);
     const ratingCount = 18 + ((seed * 17) % 183);
     const fiveStarShare = 60 + (seed % 8);
@@ -304,12 +360,14 @@
   }
 
   /* What the website says about the offer it is advertising. */
+  /* A first-order offer is spent once the customer has any order that was not cancelled, which is the server's rule too. */
+  const offerUsedUp = (offer, orders) => Boolean(offer && offer.firstOrder) && (orders || []).some((o) => o.status !== 'cancelled');
   const offerHeadline = () => OFFER.headline || `${Math.round(OFFER.rate * 100)}% off`;
   const offerLine = () => `${offerHeadline()} ${OFFER.scope}`;
 
   const api = {
-    AUTHORS, authorByName, authorById, booksBy, OFFER, DEFAULT_OFFER, offerHeadline, offerLine, OFFERS, offerFor, offerProblem, discountFor, TODAY, FREE_SHIPPING_FROM, SHIPPING_FEE, FORMATS, WAREHOUSES, BOOKS,
-    bookById, warehouseById, isPincode, homeWarehouse, totalStock, route, subtotal, shippingFor, reviewData,
+    AUTHORS, authorByName, authorById, booksBy, OFFER, DEFAULT_OFFER, offerHeadline, offerLine, offerUsedUp, OFFERS, offerFor, offerProblem, discountFor, TODAY, FREE_SHIPPING_FROM, SHIPPING_FEE, FORMATS, WAREHOUSES, BOOKS,
+    newestFirst, isAdded, webAddress, outsideSale, cleanSales, bookById, warehouseById, isPincode, homeWarehouse, totalStock, route, subtotal, shippingFor, reviewData,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -27,10 +27,16 @@
     list.setAttribute('aria-label', name);
     list.popover = 'auto';
 
+    /* An option can carry a logo, shown in place of its name. */
+    const faceOf = (option) => {
+      if (!option) return '';
+      return option.dataset.logo ? make('img', { className: 'dd-logo', src: option.dataset.logo, alt: option.text, title: option.text }) : option.text;
+    };
     const show = () => {
-      const text = select.options[select.selectedIndex] ? select.options[select.selectedIndex].text : '';
+      const chosen = select.options[select.selectedIndex];
+      const text = chosen ? chosen.text : '';
       button.innerHTML = `<span class="dd-text"></span>${CHEVRON}`;
-      button.firstChild.textContent = text;
+      button.firstChild.append(faceOf(chosen));
       button.setAttribute('aria-label', `${name}: ${text}`);
     };
     const options = () => [...list.querySelectorAll('.dd-option')];
@@ -41,7 +47,9 @@
         item.setAttribute('role', 'option');
         item.setAttribute('aria-selected', String(i === select.selectedIndex));
         item.dataset.index = i;
-        item.append(make('span', { textContent: option.text }));
+        const label = make('span', { className: 'dd-label' });
+        label.append(faceOf(option));
+        item.append(label);
         item.insertAdjacentHTML('beforeend', TICK);
         list.append(item);
       });

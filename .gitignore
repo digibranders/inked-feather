@@ -1,3 +1,4 @@
 .DS_Store
 logos/*.png
 server/.env
+server/uploads/

@@ -1,9 +1,13 @@
 import type { MetadataRoute } from 'next';
-import { authors, books, INFO_PAGES } from '@/lib/catalogue';
+import { readCatalogue } from '@/lib/catalogue';
+import { INFO_PAGES } from '@/lib/info-pages';
 import { SITE_URL, indexingAllowed } from '@/lib/indexing';
 
-export default function sitemap(): MetadataRoute.Sitemap {
+export const revalidate = 600;
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   if (!indexingAllowed) return [];
+  const { books, authors } = await readCatalogue();
   const paths = [
     '/', '/books', '/authors',
     ...books.map((book) => `/book/${book.id}`),
