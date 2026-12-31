@@ -1,5 +1,8 @@
 import type { NextRequest } from 'next/server';
 import { sendWaitingNotices } from '@/lib/server/customer-notices';
+import { alertError } from '@/lib/server/error-alerts';
+import { syncCourier } from '@/lib/server/courier';
+import { queueCartReminders } from '@/lib/server/customer-cart';
 import { json } from '@/lib/server/http';
 import { releaseExpired, remindUnpaid } from '@/lib/server/orders';
 import { queueStockAlerts } from '@/lib/server/reader-signals';
@@ -16,10 +19,13 @@ export async function GET(request: NextRequest): Promise<Response> {
     const released = await releaseExpired();
     await remindUnpaid();
     await queueStockAlerts();
+    await syncCourier();
+    await queueCartReminders();
     await askForReviews();
     return json({ released, ...(await sendWaitingNotices()) });
   } catch (error) {
     console.error('The orders job failed:', error);
+    await alertError('Scheduled orders job', error);
     return json({ error: { code: 'unavailable' } }, 503);
   }
 }

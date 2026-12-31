@@ -85,9 +85,12 @@ export async function shelvesFor(db: Reader, editionIds: string[]): Promise<Shel
 }
 export const openWarehouses = (db: Reader): Promise<Warehouse[]> => db.select({ id: warehouses.id, zones: warehouses.zones }).from(warehouses).where(eq(warehouses.active, true)).orderBy(asc(warehouses.sortOrder), asc(warehouses.id));
 
-export async function deliveryRates(db: Reader): Promise<{ feePaise: number; freeFromPaise: number }> {
+/* A refused parcel costs the shop, so cash on delivery has a ceiling. 0 means none. */
+export const COD_LIMIT_PAISE = 200_000;
+
+export async function deliveryRates(db: Reader): Promise<{ feePaise: number; freeFromPaise: number; codLimitPaise: number }> {
   const [row] = await db.select().from(settings).where(eq(settings.key, 'delivery'));
-  return z.object({ feePaise: z.number().int().min(0), freeFromPaise: z.number().int().min(0) }).parse(row?.value);
+  return z.object({ feePaise: z.number().int().min(0), freeFromPaise: z.number().int().min(0), codLimitPaise: z.number().int().min(0).default(COD_LIMIT_PAISE) }).parse(row?.value);
 }
 
 /* ---- offers ---- */

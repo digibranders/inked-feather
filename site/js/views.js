@@ -283,6 +283,7 @@
   /* Every "view all" is the same quiet outline button, centred under its row. */
   const viewAll = (href, label) => `<p class="view-all"><a class="btn btn-line" href="${href}" data-action="clear-filters">${label}</a></p>`;
 
+  const recentBooks = (except = '') => (state.recent || []).filter((id) => id !== except).map((id) => D.bookById(id)).filter((b) => b && b.status !== 'draft').slice(0, 4);
   const shelf = (title, books, all = false) => `<section class="wrap block">
     <h2 class="block-title">${title}</h2><div class="grid">${books.map(bookCard).join('')}</div>
     ${all ? viewAll('#/books', `View all ${D.BOOKS.length} books`) : ''}</section>`;
@@ -336,6 +337,7 @@
     </section>
     ${(chosen.collections || []).map((c) => (books(c.ids).length ? shelf(esc(c.title), books(c.ids)) : '')).join('')}
     ${authorPanels()}
+    ${recentBooks().length > 1 ? shelf('Recently viewed', recentBooks()) : ''}
     ${shelf('Still being read', earlier, true)}
     <section class="wrap block discover">
       <h2 class="block-title">Discover more</h2>
@@ -393,12 +395,11 @@
       const selectedFormats = formats.length ? formats : (format === 'all' ? Object.keys(b.prices) : [format]);
       return Math.min(...selectedFormats.filter((f) => b.prices[f]).map((f) => b.prices[f]));
     };
-    const list = D.BOOKS.filter((b) => (genre === 'All' || b.genre === genre)
+    const list = D.search(D.BOOKS, q, (b) => `${b.title} ${b.author}`).filter((b) => (genre === 'All' || b.genre === genre)
       && (!genres.length || genres.includes(b.genre))
       && (formats.length ? formats.some((f) => b.prices[f]) : (format === 'all' || b.prices[format]))
       && (!authors.length || authors.includes(b.author))
-      && (!free || root.IFReader.has(b.id))
-      && (!q || `${b.title} ${b.author}`.toLowerCase().includes(q)));
+      && (!free || root.IFReader.has(b.id)));
     const sorters = { new: D.newestFirst, low: (a, b) => price(a) - price(b), high: (a, b) => price(b) - price(a) };
     return list.sort(sorters[sort]);
   }
@@ -586,7 +587,8 @@
     if (!b || b.status === 'draft') return notFound();
     const chosen = b.prices[format] ? format : (b.prices.paperback ? 'paperback' : Object.keys(b.prices)[0]);
     const soldOut = isSoldOut(b, chosen);
-    const related = D.BOOKS.filter((o) => o.id !== b.id && (o.genre === b.genre || o.author === b.author)).slice(0, 4);
+    const related = D.recommend(b, state.recent);
+    const viewed = recentBooks(b.id);
     const details = [['Author', b.author], ['Subject', b.genre], ['Pages', b.pages], ['Published', b.year], ['Language', 'English'], ['Publisher', b.publisher || 'Inked Feather'], ...(b.isbn ? [['ISBN', b.isbn]] : [])];
     const style = root.IFCovers.style(b.id);
     const sample = root.IFSamples?.[b.id];
@@ -644,7 +646,8 @@
         <h2>Details</h2><dl class="details">${details.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
       </div></div>
       ${ratingsPreview(b, feedback)}
-      ${related.length ? shelf('Read next', related) : ''}`;
+      ${related.length ? shelf('Read next', related) : ''}
+      ${viewed.length ? shelf('Recently viewed', viewed) : ''}`;
     const buyBar = buyBarHtml(b, chosen);
     const mount = (rootEl) => {
       const track = rootEl.querySelector('.stage-track');
@@ -963,6 +966,10 @@
 
   /* The bag as a whole page. Desktop and tablet: the books on the left, a summary with the checkout button on the right.
      A phone that opens this address sees the same cart as from the bag icon. */
+  /* Both cart layouts, phone and wide, carry it. */
+  const remindBox = () => (onServer() && state.session.email
+    ? `<label class="cart-remind"><input type="checkbox" data-action="cart-reminders" ${state.reminders ? 'checked' : ''}><span>Email me a reminder if I leave books in my cart</span></label>` : '');
+
   function cartPage() {
     if (!state.cart.length) {
       return { title: 'Cart', tab: 'orders', html: `<div class="wrap page narrow"><h1>Your cart</h1><div class="empty"><p>Your cart is empty.</p><a class="btn btn-solid" href="#/books">Browse the books</a></div></div>` };
@@ -970,8 +977,9 @@
     const picked = U.chosen();
     const summary = picked.length ? bagSummary(picked) : '<p class="cart-none">Tick the books you want to buy now.</p><button type="button" class="btn btn-solid btn-block bag-buy" disabled>Checkout</button>';
     return { title: 'Cart', tab: 'orders', html: `<div class="wrap page bag-page">${pageBar('Your cart', '#/books')}
-      <div class="bag-phone is-full">${cartLines()}</div>
-      <div class="bag-main"><h1 class="bag-title">My shopping cart <span>(${state.cart.reduce((n, l) => n + l.qty, 0)})</span></h1>${cartList({ showDeal: false })}</div>
+      <div class="bag-phone is-full">${cartLines()}${remindBox()}</div>
+      <div class="bag-main"><h1 class="bag-title">My shopping cart <span>(${state.cart.reduce((n, l) => n + l.qty, 0)})</span></h1>${cartList({ showDeal: false })}
+        ${remindBox()}</div>
       <aside class="bag-summary" aria-label="Order summary">${summary}</aside></div>` };
   }
 
@@ -1011,7 +1019,7 @@
     }
     const physical = U.chosen().some((l) => l.format !== 'ebook');
     /* Online payment is offered only when there is a gateway to take it. */
-    const ways = [...(state.gateway === null ? [] : [['UPI', 'UPI'], ['Card', 'Card']]), ...(physical ? [['COD', 'Cash on delivery']] : [])];
+    const ways = [...(state.gateway === null ? [] : [['UPI', 'UPI'], ['Card', 'Card']]), ...(physical ? [['COD', D.COD_LIMIT ? `Cash on delivery (up to ${money(D.COD_LIMIT)})` : 'Cash on delivery']] : [])];
     const { profile, addresses, address } = savedDetails();
     const lede = profile
       ? `Signed in as ${esc(signedInAs())}. Check your details below.`
@@ -1140,6 +1148,13 @@
 
   /* Stands in for the payment gateway's own window. A real gateway collects these details itself. */
   function paymentHtml(placed, { error = '', method = placed.payment.method } = {}) {
+    if (placed.payment.sessionId) {
+      return `<form data-form="gateway" data-order="${esc(placed.orderId)}" novalidate class="gateway">
+      <p class="gateway-amount"><span>Order ${esc(placed.orderId)}</span><strong>${money(placed.payment.amount)}</strong></p>
+      ${error ? `<p class="gateway-error" role="alert">${esc(error)}</p>` : ''}
+      <p class="hint">${placed.payment.mode === 'sandbox' ? 'Test mode: no real money is taken.' : 'You pay in Cashfree’s secure window. We never see your card or UPI details.'}</p>
+      <button type="submit" class="btn btn-solid btn-block gateway-pay">Pay ${money(placed.payment.amount)}</button></form>`;
+    }
     if (onServer()) {
       return `<form data-form="gateway" data-order="${esc(placed.orderId)}" novalidate class="gateway">
       <p class="gateway-amount"><span>Order ${esc(placed.orderId)}</span><strong>${money(placed.payment.amount)}</strong></p>
@@ -1188,6 +1203,15 @@
       <div class="confirm-actions">
         <button type="button" class="btn btn-solid" data-action="close-sheet">Stay signed in</button>
         <button type="button" class="btn btn-signout" data-action="confirm-sign-out">Yes, sign out</button>
+      </div></div>`;
+  }
+
+  function deleteConfirm() {
+    return `<div class="confirm">
+      <p class="sheet-lede">Your profile, addresses, saved books, reviews and e-book library are removed for good. Records of past orders and invoices are kept, as tax law requires.</p>
+      <div class="confirm-actions">
+        <button type="button" class="btn btn-solid" data-action="close-sheet">Keep my account</button>
+        <button type="button" class="btn btn-signout" data-action="confirm-delete-account">Delete account</button>
       </div></div>`;
   }
 
@@ -1344,11 +1368,12 @@
           ${other}
           <button type="submit" class="btn btn-solid">Save changes</button></form></section>
       ${addressBook(me)}
-      <button type="button" class="btn btn-block btn-signout" data-action="sign-out">Sign out</button></div>` };
+      <button type="button" class="btn btn-block btn-signout" data-action="sign-out">Sign out</button>
+      ${onServer() ? '<p class="profile-delete"><button type="button" class="link" data-action="delete-account">Delete my account</button></p>' : ''}</div>` };
   }
 
   /* ---- Returns: what a customer can send back, and how a request is going ---- */
-  const RETURN_STATUS = { requested: 'Return requested', approved: 'Return approved', received: 'Book received', refunded: 'Refunded', rejected: 'Return not accepted', closed: 'Return closed' };
+  const RETURN_STATUS = { replaced: 'Replacement sent', requested: 'Return requested', approved: 'Return approved', received: 'Book received', refunded: 'Refunded', rejected: 'Return not accepted', closed: 'Return closed' };
   const returnData = () => state.returns || { eligible: [], requests: [] };
   const returnsOf = (orderId) => returnData().requests.filter((r) => r.orderId === orderId);
   const returnableOf = (orderId) => returnData().eligible.filter((e) => e.orderId === orderId);
@@ -1369,10 +1394,12 @@
       ['requested', 'Return requested', ''],
       ['approved', 'Approved', 'A pickup is arranged'],
       ['received', 'Book received', 'Checked at the warehouse'],
-      ['refunded', `Refunded ${money(r.refund.amount)}`, ''],
+      r.resolution === 'replacement'
+        ? ['replaced', 'Replacement sent', r.replacement ? `${esc(r.replacement.courier)}, ${esc(r.replacement.tracking)}` : '']
+        : ['refunded', `Refunded ${money(r.refund.amount)}`, ''],
     ]).map(([key, label, note, bad]) => [label, at(key), note, bad]);
     return `<article class="parcel return-card"><h2>Return ${r.id}</h2>
-      <p class="line-sub">${esc(b.title)} · ${esc(r.reasonLabel)}</p>${stepList(steps)}${r.status === 'rejected' ? '' : `<p class="hint">${refundNote(r)}</p>`}</article>`;
+      <p class="line-sub">${esc(b.title)} · ${esc(r.reasonLabel)}</p>${stepList(steps)}${r.status === 'rejected' ? '' : `<p class="hint">${r.resolution === 'replacement' ? (r.status === 'replaced' ? 'Another copy is on its way to you.' : 'We send another copy once this one is back with us.') : refundNote(r)}</p>`}</article>`;
   }
 
   function returnsSection(order) {
@@ -1380,7 +1407,7 @@
     const eligible = returnableOf(order.id);
     if (!requests.length && !eligible.length) return '';
     const left = Math.min(...eligible.map((e) => e.daysLeft));
-    const open = requests.find((r) => !['refunded', 'rejected', 'closed'].includes(r.status));
+    const open = requests.find((r) => !['refunded', 'replaced', 'rejected', 'closed'].includes(r.status));
     return `<section class="returns" aria-label="Returns">
       ${eligible.length ? `<div class="notice"><p>Need to send a book back? You have ${left} ${left === 1 ? 'day' : 'days'} left to return it.</p>
         <button type="button" class="btn btn-line" data-action="return-item" data-order="${order.id}">Return a book</button></div>` : ''}
@@ -1417,8 +1444,10 @@
       ${books}
       <fieldset class="ret-group"><legend>Why are you returning it?</legend>${Object.entries(reasons).map(([key, label]) => `<label class="of-option"><input type="radio" name="reason" value="${key}"><span>${label}</span></label>`).join('')}
         <p class="field-error" id="e-ret-reason" hidden></p></fieldset>
+      ${onServer() ? `<fieldset class="ret-group"><legend>What would you like?</legend><label class="of-option"><input type="radio" name="resolution" value="refund" checked><span>My money back</span></label><label class="of-option"><input type="radio" name="resolution" value="replacement"><span>Another copy (damaged or wrong book only)</span></label>
+        <p class="field-error" id="e-ret-resolution" hidden></p></fieldset>` : ''}
       <div class="field"><label for="ret-note">Tell us more <span class="ret-opt">(optional)</span></label><textarea id="ret-note" name="note" rows="3" maxlength="300" aria-describedby="e-ret-note"></textarea><p class="field-error" id="e-ret-note" hidden></p></div>
-      ${order.payment.method === 'COD' ? `${refundFields()}<p class="hint">You paid on delivery, so we send the refund here once the book is back with us.</p>` : '<p class="hint">The refund goes back to the way you paid.</p>'}
+      ${order.payment.method === 'COD' ? `${refundFields()}<p class="hint">You paid on delivery, so any refund is sent here once the book is back with us.</p>` : '<p class="hint">The refund goes back to the way you paid.</p>'}
       <button type="submit" class="btn btn-solid btn-block">Request return</button></form>`;
   }
 
@@ -1974,5 +2003,5 @@
     html: `<div class="wrap page narrow"><h1>Page not found</h1><div class="empty"><a class="btn btn-solid" href="#/books">Browse the books</a></div></div>`,
   });
 
-  root.IFViews = { shelfBook, pushRow, updates, updatesFrom, newUpdates, BOOKS_PAGE, buyButton, buyBarHtml, formatNote, authors, author, home, books, book, reviews, library, cancelPage, payOffer, payBar, returnForm, addressBook, signOutConfirm, checkout, checkoutExtras, addressBox, profile, account, accountMenu, orderCards, orderFilterSheet, trackSheet, filterCount, orders, track, info, offer, notFound, findOrder, amounts, quoteKey, deliverBox, deliverKey, priceLine, refundOf, arrivesBy, resultsHtml, countText, summaryHtml, cartLines, freeList, filterSheet, favouritesLines, cartPage, reviewForm, stockAlertForm, feedbackForm, signInHtml, paymentHtml };
+  root.IFViews = { deleteConfirm, shelfBook, pushRow, updates, updatesFrom, newUpdates, BOOKS_PAGE, buyButton, buyBarHtml, formatNote, authors, author, home, books, book, reviews, library, cancelPage, payOffer, payBar, returnForm, addressBook, signOutConfirm, checkout, checkoutExtras, addressBox, profile, account, accountMenu, orderCards, orderFilterSheet, trackSheet, filterCount, orders, track, info, offer, notFound, findOrder, amounts, quoteKey, deliverBox, deliverKey, priceLine, refundOf, arrivesBy, resultsHtml, countText, summaryHtml, cartLines, freeList, filterSheet, favouritesLines, cartPage, reviewForm, stockAlertForm, feedbackForm, signInHtml, paymentHtml };
 })(window);

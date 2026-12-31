@@ -312,6 +312,7 @@
     D.BOOKS.forEach((b) => Object.values(b.stock || {}).forEach((copies) => { while (copies.length < D.WAREHOUSES.length) copies.push(0); }));
     if (Number.isInteger(s.shippingFee)) D.SHIPPING_FEE = s.shippingFee;
     if (Number.isInteger(s.freeFrom)) D.FREE_SHIPPING_FROM = s.freeFrom;
+    if (Number.isInteger(s.codLimit)) D.COD_LIMIT = s.codLimit;
     D.WAREHOUSES.forEach((w) => {
       if (s.zones && Array.isArray(s.zones[w.id])) w.zones = [...s.zones[w.id]];
       if (s.cutoff && s.cutoff[w.id]) w.cutoff = s.cutoff[w.id];

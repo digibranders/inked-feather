@@ -1,0 +1,181 @@
+/* The raised look of the dashboard: rounded controls and cards with a soft navy shadow, laid over
+   admin.css. The Overview's own blocks are here too. */
+.ov-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.ov-stat { background: var(--side); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+.ov-stat > p { padding: 6px 10px 8px; font-size: var(--t-13); color: var(--text-2); }
+.ov-stat-body { background: var(--surface); border-radius: 9px; padding: 12px 12px 14px; box-shadow: 0 1px 2px rgb(23 27 36 / 6%); }
+.ov-stat strong { display: block; font-size: var(--t-28); font-weight: 500; line-height: 1.1; letter-spacing: -.015em; }
+.ov-stat small { display: block; margin-top: 6px; font-size: var(--t-12); color: var(--text-3); }
+.ov-stat small b { font-weight: 700; }
+.ov-up b { color: var(--green); }
+.ov-down b { color: var(--red); }
+.ov-flow { margin-top: 12px; }
+.ov-flow ol { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); list-style: none; margin: 0; padding: 0; }
+.ov-flow li { position: relative; border-left: 1px solid var(--line); }
+.ov-flow li:first-child { border-left: 0; }
+.ov-flow li + li::before { content: '→'; position: absolute; left: 0; top: 50%; translate: -50% -50%; width: 22px; height: 22px; display: grid; place-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 50%; font-size: var(--t-12); color: var(--text-3); }
+.ov-flow a { display: flex; align-items: baseline; justify-content: center; gap: 8px; padding: 14px; }
+.ov-flow a:hover { background: var(--hover); }
+.ov-flow b { font-size: var(--t-20); font-weight: 500; }
+.ov-flow span { font-size: var(--t-13); color: var(--text-2); }
+.ov-cards { list-style: none; margin: 0; padding: 10px; display: grid; gap: 10px; }
+.ov-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; box-shadow: 0 1px 2px rgb(23 27 36 / 6%); }
+.ov-card strong { display: block; font-weight: 500; }
+.ov-card small { display: block; margin-top: 2px; font-size: var(--t-12); color: var(--text-2); }
+.ov-card div { display: flex; gap: 8px; margin-top: 10px; }
+@media (max-width: 900px) {
+  .ov-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ov-flow a { flex-direction: column; align-items: center; gap: 0; padding: 10px 4px; }
+}
+
+/* Raised controls: a hairline edge, a soft close shadow and a wider one below, in navy rather than grey. */
+:root {
+  --lift: inset 0 0 0 1px var(--line), 0 1px 3px rgb(22 43 82 / 7%);
+  --lift-card: inset 0 0 0 1px var(--line), 0 1px 2px rgb(22 43 82 / 5%), 0 10px 22px -8px rgb(22 43 82 / 14%);
+  --lift-button: 0 1px 2px rgb(22 43 82 / 12%), 0 7px 14px -5px rgb(22 43 82 / 24%);
+}
+.bar-search, .btn { border: 0; border-radius: 999px; background: #fff; box-shadow: var(--lift), 0 6px 12px -7px rgb(22 43 82 / 22%); }
+.bar-search { height: 40px; padding-inline: 16px 6px; }
+.bar-search kbd { padding: 3px 9px; border-radius: 999px; background: #fafafa; box-shadow: inset 1px 1px 1px #fff, inset 0 0 0 1px var(--line), 1px 1px 2px -1px rgb(22 43 82 / 30%), 4px 4px 7px -3px rgb(22 43 82 / 22%); border: 0; }
+.btn { height: 36px; padding-inline: 16px; }
+.btn:hover { background: var(--hover); }
+.btn-primary { background: linear-gradient(#27467a, #11244a); box-shadow: var(--lift-button); color: #fff; }
+.btn-primary:hover { background: linear-gradient(#2f5290, #162b52); }
+.btn:active, .bar-search:active { translate: 0 1px; box-shadow: var(--lift); }
+.btn-primary:active { box-shadow: 0 1px 2px rgb(22 43 82 / 20%); }
+.panel, .ov-flow { border: 0; border-radius: 18px; box-shadow: var(--lift-card); overflow: clip; }
+.ov-stat { border: 0; border-radius: 18px; box-shadow: var(--lift-card); }
+.ov-stat-body { border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line), 0 1px 2px rgb(22 43 82 / 5%), 0 6px 12px -6px rgb(22 43 82 / 14%); }
+.ov-card { border: 0; border-radius: 16px; box-shadow: var(--lift-card); }
+.ov-cards { gap: 12px; padding: 12px; }
+/* On a narrow screen the search is only its magnifier, as before. */
+@media (max-width: 860px) {
+  .bar-search { width: 32px; height: 32px; padding: 0; background: transparent; box-shadow: none; }
+}
+
+/* The same treatment on every other page. */
+.strip, .table-wrap, .wa-panel, .wa-main { border: 0; border-radius: 18px; box-shadow: var(--lift-card); }
+/* A panel may hold an open menu, so it is not clipped; only its list is rounded to match. */
+.panel, .ov-flow { overflow: visible; }
+.ov-flow a { border-radius: 14px; }
+.panel > .todo:last-child, .panel > .best:last-child { border-radius: 0 0 18px 18px; overflow: clip; }
+.field, .dd-button, .select, .wa-range { border: 0; border-radius: 999px; background-color: #fff; box-shadow: var(--lift), 0 6px 12px -7px rgb(22 43 82 / 22%); }
+.field { height: 38px; padding-inline: 14px; }
+.field:focus-within, .dd-button[aria-expanded=true] { box-shadow: inset 0 0 0 1.5px var(--blue), 0 6px 12px -7px rgb(22 43 82 / 22%); }
+.dd-button { height: 36px; padding-inline: 16px 14px; }
+.pager-btn { border: 0; border-radius: 999px; box-shadow: var(--lift); }
+.pager-btn[aria-current], .pager-btn.is-current { background: linear-gradient(#27467a, #11244a); color: #fff; box-shadow: var(--lift-button); }
+/* The second sidebar's chosen item is a raised pill. */
+.sub-item { border-radius: 999px; padding-inline: 12px; height: 36px; }
+.sub-item[aria-selected=true] { background: #fff; color: var(--text); box-shadow: var(--lift), 0 6px 12px -7px rgb(22 43 82 / 26%); }
+.tabs { display: inline-flex; max-width: 100%; gap: 2px; padding: 4px; border: 0; border-radius: 999px; background: #fff; box-shadow: var(--lift); }
+.tab { height: 32px; padding-inline: 14px; margin: 0; border: 0; border-radius: 999px; }
+.tab[aria-selected=true] { background: var(--side); color: var(--text); box-shadow: var(--lift); }
+.bell-panel, .account-menu, .palette { border: 0; border-radius: 18px; box-shadow: var(--lift-card), 0 30px 50px -24px rgb(22 43 82 / 40%); }
+/* Analytics. The calendar button and the period list are one control, so they share one pill. */
+.wa-seg { display: inline-flex; align-items: stretch; height: 40px; border-radius: 999px; background: #fff; box-shadow: var(--lift), 0 6px 12px -7px rgb(22 43 82 / 22%); }
+.wa-seg .wa-range, .wa-seg .dd-button, .wa-seg .select { height: 40px; border: 0; background: transparent; box-shadow: none; }
+.wa-seg .wa-range { width: 46px; border-right: 1px solid var(--line); border-radius: 999px 0 0 999px; }
+.wa-seg .dd-button, .wa-seg .select { border-radius: 0 999px 999px 0; }
+.wa-seg .wa-range:hover, .wa-seg .dd-button:hover { background: var(--hover); }
+/* Day and Week: a switch in the same pill shape. */
+.wa-bar .wa-switch { gap: 2px; margin-left: auto; padding: 4px; border-radius: 999px; background: #fff; box-shadow: var(--lift); }
+.wa-bar .wa-switch button { height: 28px; padding-inline: 14px; border-radius: 999px; }
+.wa-bar .wa-switch button[aria-selected=true] { background: var(--side); box-shadow: var(--lift); }
+/* Inside a panel heading the switch stays a pair of tabs; the pill would fight the underline. */
+.wa-panel-head .wa-switch button[aria-selected=true] { font-weight: 700; }
+/* The chart is drawn at 720 wide and stretched to fit, so its labels are set smaller to read at 12px. */
+.wa-main svg .axis { font-size: 9px; }
+/* Large text boxes get the same lift, with corners that suit their size. */
+.form textarea { border: 0; border-radius: 14px; box-shadow: var(--lift), 0 6px 12px -7px rgb(22 43 82 / 22%); padding: 10px 14px; }
+.form textarea:focus { box-shadow: inset 0 0 0 1.5px var(--blue), 0 6px 12px -7px rgb(22 43 82 / 22%); }
+/* The India Post artwork carries its name too small to read in a row, so the name sits beside it. */
+.branded[title="India Post"]::after { content: "India Post" / ""; font-size: var(--t-13); }
+/* Side panels (View all, an order, a book) slide in, and slide back out when closed.
+   The display and overlay transitions keep the panel on screen until it has left. */
+.drawer { flex-direction: column; translate: 100% 0; transition: translate .34s cubic-bezier(.32, .72, 0, 1), display .34s allow-discrete, overlay .34s allow-discrete; }
+.drawer[open] { translate: 0 0; animation: none; }
+.drawer::backdrop { opacity: 0; transition: opacity .34s ease, display .34s allow-discrete, overlay .34s allow-discrete; }
+.drawer[open]::backdrop { opacity: 1; }
+@starting-style {
+  .drawer[open] { translate: 100% 0; }
+  .drawer[open]::backdrop { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .drawer, .drawer::backdrop { transition: none; } }
+/* The panel floats clear of the edges, like the cards on the page. */
+.drawer { inset: 12px 12px 12px auto; width: min(520px, calc(100vw - 24px)); height: calc(100dvh - 24px); max-height: calc(100dvh - 24px); margin: 0 0 0 auto; border-radius: 22px; overflow: hidden; box-shadow: var(--lift-card), -24px 0 60px -24px rgb(22 43 82 / 45%); translate: calc(100% + 16px) 0; }
+.drawer[open] { translate: 0 0; }
+@starting-style { .drawer[open] { translate: calc(100% + 16px) 0; } }
+.drawer-head { padding: 0 14px 0 24px; min-height: 64px; }
+.drawer-head h2 { font-size: 18px; }
+.drawer-body { padding: 14px 24px 20px; }
+.drawer-head .icon-btn { border-radius: 999px; box-shadow: var(--lift); }
+.wa-find { margin: 12px 0 18px; }
+.wa-columns { display: flex; justify-content: space-between; margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: var(--t-12); color: var(--text-3); }
+.wa-places { padding: 0; }
+.wa-place { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.wa-place[hidden] { display: none; }
+.wa-place.has-art { grid-template-columns: 32px minmax(0, 1fr) auto; }
+.wa-art { grid-row: span 2; width: 32px; height: 44px; border-radius: 4px; object-fit: cover; box-shadow: 0 2px 6px -2px rgb(22 43 82 / 40%); }
+.wa-art.is-logo { display: grid; place-items: center; height: 32px; box-shadow: var(--lift); border-radius: 999px; }
+.wa-art.is-logo .wa-logo { margin: 0; }
+.wa-what { display: grid; min-width: 0; font-size: var(--t-13); font-weight: 500; }
+.wa-what > span, .wa-what small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wa-what small { font-size: var(--t-12); font-weight: 400; color: var(--text-3); }
+.wa-place b { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.wa-place i { grid-column: 1 / -1; height: 4px; border-radius: 999px; background: #eceae4; overflow: hidden; }
+.wa-place.has-art i { grid-column: 2 / -1; }
+.wa-place i::after { content: ""; display: block; width: var(--share); height: 100%; border-radius: 999px; background: linear-gradient(90deg, #11244a, #3b63a8); }
+.drawer-foot { padding: 14px 24px calc(14px + env(safe-area-inset-bottom)); }
+/* The analytics chart, redrawn. */
+.ch-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 28px; padding: 4px 4px 14px; }
+.ch-head p { margin: 0; display: grid; grid-template-columns: auto auto; justify-content: start; align-items: baseline; column-gap: 6px; }
+.ch-head span { grid-column: 1 / -1; font-size: var(--t-12); color: var(--text-3); }
+.ch-head b { font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ch-head em { font-style: normal; font-size: var(--t-12); color: var(--text-3); }
+.ch-tip i { width: 14px; height: 3px; border-radius: 999px; background: #1d3a6e; }
+.ch-plot { position: relative; }
+.ch-plot svg { display: block; overflow: visible; touch-action: pan-y; }
+.ch-plot svg:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; border-radius: 8px; }
+.ch { padding: 4px 16px 8px; }
+.ch-grid { stroke: #e6e3dc; stroke-dasharray: 2 5; }
+.ch-axis { fill: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ch-line { fill: none; stroke: #1d3a6e; stroke-width: 1.5; stroke-linecap: round; filter: drop-shadow(0 4px 5px rgb(29 58 110 / 14%)); }
+.ch-line.is-open { stroke-dasharray: 3 6; filter: none; }
+.ch-peak { fill: #1d3a6e; stroke: #fff; stroke-width: 2; }
+.ch-guide { stroke: #1d3a6e; stroke-opacity: .35; stroke-dasharray: 3 3; }
+.ch-dot { fill: #fff; stroke: #1d3a6e; stroke-width: 3; }
+.ch-tip { position: absolute; z-index: 2; min-width: 156px; padding: 10px 14px; border-radius: 14px; background: #fff; box-shadow: var(--lift-card), 0 18px 30px -16px rgb(22 43 82 / 40%); font-size: var(--t-13); pointer-events: none; }
+.ch-tip > span { font-size: var(--t-12); color: var(--text-3); }
+.ch-tip p { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; }
+.ch-tip b { margin-left: auto; padding-left: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+/* The second sidebar: wide enough for its longest button, with the same space on both sides. */
+.sub { width: 184px; padding-inline: 12px; }
+.sub .btn { width: 100%; justify-content: center; padding-inline: 8px; white-space: nowrap; }
+/* Yes and no are told apart by colour as well as by their words: a green tint and a rose tint. */
+.btn[data-action="review"][data-state="approved"], .btn[data-mk="review"], .btn[data-mk="return"] { background: #e6f4ec; color: #14663d; box-shadow: inset 0 0 0 1px #bfe0cd, 0 6px 12px -7px rgb(20 102 61 / 40%); }
+.btn[data-action="review"][data-state="approved"]:hover, .btn[data-mk="review"]:hover, .btn[data-mk="return"]:hover { background: #d8eee1; }
+.btn[data-action="review"][data-state="hidden"], .btn[data-mk="hide"] { background: #fcecea; color: #9d2a1f; box-shadow: inset 0 0 0 1px #f3ccc7, 0 6px 12px -7px rgb(157 42 31 / 35%); }
+.btn[data-action="review"][data-state="hidden"]:hover, .btn[data-mk="hide"]:hover { background: #f9dedb; }
+/* The highlight that travels between views in the second sidebar. */
+.sub-item { position: relative; z-index: 1; }
+.sub-item.is-arriving { background: transparent; box-shadow: none; }
+.sub-glide { position: absolute; z-index: 0; border-radius: 999px; background: #fff; box-shadow: var(--lift), 0 6px 12px -7px rgb(22 43 82 / 26%); pointer-events: none; }
+/* A button with an icon before its words. An icon has blank space inside its own box, so equal padding
+   looks heavier on the icon's side: that side gets 4px less, and the words 4px more. */
+.btn:has(> .icon:first-child), .btn:has(> svg:first-child) { gap: 6px; padding-inline: 14px 18px; }
+/* The same for a chevron after the words. */
+.dd-button { gap: 8px; padding-inline: 18px 14px; }
+/* In the second sidebar the button fills the width, with its contents centred. */
+.sub .btn { padding-inline: 8px 12px; }
+
+/* The search box's results, each with its page's icon. */
+.palette-item { min-height: 40px; gap: 12px; }
+.palette-item .icon { flex: none; width: 16px; height: 16px; color: var(--text-3); }
+.palette-item[aria-selected=true] .icon { color: var(--accent); }
+.palette-item small { padding-left: 8px; }
+
+/* The overview, spaced as one column of cards. */
+.ov-stats + .ov-flow { margin-top: 12px; }
+.ov-flow + .cols, .ov-stats + .cols { margin-top: 12px; }
+.ov-card p { margin: 0; }

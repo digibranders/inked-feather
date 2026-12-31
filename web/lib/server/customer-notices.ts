@@ -6,13 +6,13 @@ import { notices, orderLines, orders, payments, refunds, returns, shipments } fr
 import { SITE_URL } from '../indexing.ts';
 import type { Tx } from './customer-auth.ts';
 import { money } from './customer-pricing.ts';
-import { localMail, sendMail, type Mail } from './mail.ts';
+import { localMail, MailError, sendMail, type Mail } from './mail.ts';
 import { queuePush, sendWaitingPushes } from './push.ts';
 import { hashPrivate } from './secrets.ts';
 
 export type Notice = 'order_confirmed' | 'payment_waiting' | 'order_shipped' | 'order_delivered' | 'order_undelivered' | 'order_cancelled'
  | 'review_request'
-  | 'return_requested' | 'return_approved' | 'return_rejected' | 'return_received' | 'return_closed' | 'refunded' | 'order_link';
+  | 'return_requested' | 'return_approved' | 'return_rejected' | 'return_received' | 'return_replaced' | 'return_closed' | 'refunded' | 'order_link';
 
 /* Never taken from the request, whose address a stranger could make up. */
 export const siteUrl = (): string => (localMail() ? process.env.LOCAL_SITE_URL ?? 'http://localhost:3100' : SITE_URL);
@@ -37,7 +37,7 @@ async function write(tx: Tx, orderId: string, template: Notice): Promise<Omit<Ma
   const [lines, parcels, sentBack, paidBack] = [
     await tx.select().from(orderLines).where(eq(orderLines.orderId, orderId)),
     await tx.select().from(shipments).where(eq(shipments.orderId, orderId)).orderBy(asc(shipments.shippedAt)),
-    await tx.select({ status: returns.status, reason: returns.rejectedReason, title: orderLines.title, updatedAt: returns.updatedAt }).from(returns).innerJoin(orderLines, eq(orderLines.id, returns.orderLineId)).where(eq(orderLines.orderId, orderId)).orderBy(asc(returns.updatedAt)),
+    await tx.select({ status: returns.status, reason: returns.rejectedReason, resolution: returns.resolution, replacementCourier: returns.replacementCourier, replacementTracking: returns.replacementTracking, title: orderLines.title, updatedAt: returns.updatedAt }).from(returns).innerJoin(orderLines, eq(orderLines.id, returns.orderLineId)).where(eq(orderLines.orderId, orderId)).orderBy(asc(returns.updatedAt)),
     await tx.select({ amount: refunds.amountPaise, status: refunds.status }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId)).where(eq(payments.orderId, orderId)).orderBy(asc(refunds.createdAt)),
   ];
   const latest = sentBack.at(-1);
@@ -65,7 +65,8 @@ async function write(tx: Tx, orderId: string, template: Notice): Promise<Omit<Ma
     return_requested: [`We have your return request for order ${orderId}`, `You asked to return ${book}. We will check it and write to you with the next step.`],
     return_approved: [`Your return for order ${orderId} is approved`, `Please pack ${book} well. The courier will collect it from your address.`],
     return_rejected: [`About your return for order ${orderId}`, `We are not able to accept the return of ${book}.`, latest?.reason ?? ''],
-    return_received: [`We have your returned book from order ${orderId}`, `${book} has reached us.`, refundLine],
+    return_received: [`We have your returned book from order ${orderId}`, `${book} has reached us.`, latest?.resolution === 'replacement' ? 'We will send your replacement and write to you when it is on its way.' : refundLine],
+    return_replaced: [`Your replacement for order ${orderId} is on its way`, `A new copy of ${book} has left our warehouse.`, latest?.replacementTracking ? `${latest.replacementCourier}, tracking number ${latest.replacementTracking}` : ''],
     return_closed: [`Your return for order ${orderId} is closed`, `${book} did not reach us, so we have closed this return and nothing is refunded.`, 'If you have already sent it, write to us and we will look into it.'],
     refunded: [`Your refund for order ${orderId} is on its way`, `We have sent ${money(paidBack.filter((r) => r.status === 'done').at(-1)?.amount ?? 0)} back to you.`, 'Banks usually take 5 to 7 working days to show it.'],
     order_link: [`Your link to order ${orderId}`, 'You asked to see this order.', 'If it was not you, you can ignore this email.'],
@@ -74,6 +75,9 @@ async function write(tx: Tx, orderId: string, template: Notice): Promise<Omit<Ma
   const text = [`Hello ${order.name.split(' ')[0]},`, ...paragraphs, `See your order:\n${orderLink(orderId, order.requestKey)}`, 'This link opens your order without signing in, so please keep it to yourself.', 'Inked Feather'];
   return { subject, text: text.filter(Boolean).join('\n\n') };
 }
+
+/* How long a message keeps trying while the email company is busy or down. */
+const KEEP_TRYING_MS = 24 * 60 * 60 * 1000;
 
 /* Sends whatever is waiting. Two of these running together never send the same message twice. */
 export async function sendWaitingNotices(orderId?: string, alsoFailed = false): Promise<{ sent: number; failed: number }> {
@@ -94,7 +98,8 @@ export async function sendWaitingNotices(orderId?: string, alsoFailed = false): 
         await tx.update(notices).set({ status: 'sent', sentAt: sql`now()`, error: null }).where(eq(notices.id, id));
         result.sent += 1;
       } catch (error) {
-        await tx.update(notices).set({ status: 'failed', error: error instanceof Error ? error.message : String(error) }).where(eq(notices.id, id));
+        const again = error instanceof MailError && error.temporary && Date.now() - notice.createdAt.getTime() < KEEP_TRYING_MS;
+        await tx.update(notices).set({ status: again ? 'waiting' : 'failed', error: error instanceof Error ? error.message : String(error) }).where(eq(notices.id, id));
         result.failed += 1;
       }
     });

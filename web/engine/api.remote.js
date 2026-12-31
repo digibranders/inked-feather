@@ -110,12 +110,18 @@
       verify: ({ phone, email, code }) => post('auth/session', { contact: email || phone || '', code: String(code || '') }),
       me: () => get('me'),
       signOut: () => call('DELETE', 'auth/session'),
+      deleteAccount: () => call('DELETE', 'me'),
     },
     favourites: {
       set: async (bookId, keep) => (await post('me/favourites', { bookId, keep })).favourites,
       merge: async (add) => (await post('me/favourites', { add })).favourites,
     },
     checkout: (payload) => post('checkout', payload),
+    cart: {
+      get: () => get('me/cart'),
+      save: (lines) => call('PUT', 'me/cart', { lines }),
+      reminders: (on) => call('PUT', 'me/cart', { reminders: on }),
+    },
     profile: {
       get: () => get('me/profile'),
       update: (details) => call('PUT', 'me/profile', details),

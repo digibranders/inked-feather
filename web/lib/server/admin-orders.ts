@@ -1,16 +1,17 @@
 /* Orders, returns, refunds and courier cash as staff work with them. The rules live in orders.ts and payments.ts; this file
    says what each role is shown, and writes every change to the activity log in the same step. */
+import { bookCourier, courierOn } from './courier.ts';
 import { and, asc, desc, eq, exists, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { database } from '../../db/client.ts';
-import { books, creditNotes, invoices, notices, orderEvents, orderLines, orders, payments, refunds, returns, shipments, staff, type RefundTo } from '../../db/schema.ts';
+import { books, courierBookings, creditNotes, invoices, notices, orderEvents, orderLines, orders, payments, refunds, returns, shipments, staff, type RefundTo } from '../../db/schema.ts';
 import { logActivity } from './activity.ts';
 import type { Tx } from './customer-auth.ts';
 import { sendWaitingNotices } from './customer-notices.ts';
 import { money, rupees, type Format } from './customer-pricing.ts';
 import { ApiError } from './errors.ts';
 import { paidForLine } from './invoice-make.ts';
-import { cancelByShop, cancelLabel, lockOrder, moveOrder, moveReturn, returnLabel, type ReturnStatus } from './orders.ts';
+import { cancelByShop, cancelLabel, lockOrder, moveOrder, moveReturn, returnLabel, type ReturnStatus, refundInstead, sendReplacement } from './orders.ts';
 import { payRefund } from './payments.ts';
 import { can, type StaffMember } from './staff-auth.ts';
 
@@ -34,8 +35,13 @@ export interface AdminOrder {
   events: { what: string; at: string; who: string }[];
   shipment: { courier: string; tracking: string } | null;
   shipments: { courier: string; tracking: string; url: string | null; warehouseId: string }[];
+  /* Parcels booked through Shiprocket, and whether a courier can be booked for this order now. */
+  bookings: { warehouseId: string; courier: string; tracking: string; labelUrl: string }[];
+  canBook: boolean;
+  /* A returned book has arrived and its replacement has not been sent. */
+  replacementDue: boolean;
   cancelled: { reason: string; note: string } | null;
-  returns: { key: string; bookId: string; title: string; format: Format; qty: number; reason: string; note: string; status: ReturnStatus; rejected: string }[];
+  returns: { key: string; bookId: string; title: string; format: Format; qty: number; reason: string; note: string; status: ReturnStatus; resolution: 'refund' | 'replacement'; rejected: string }[];
   return: { reason: string; lines: { bookId: string; format: Format; qty: number; warehouseId: string | null }[] } | null;
   refunds: { id: string; amount: number; status: RefundRow['status']; reference: string; byHand: boolean; payTo: RefundTo | null }[];
   /* Rupees still to be sent back, and rupees already sent. "voided" means none of the order was kept. */
@@ -55,7 +61,7 @@ const PAYMENT_NAME = { UPI: 'UPI', Card: 'Card', COD: 'Cash on delivery' } as co
 
 /* The last three months, and anything older that someone still has to deal with. */
 function shownRows(db: Reader): Promise<OrderRow[]> {
-  const theirReturn = db.select({ one: sql`1` }).from(returns).innerJoin(orderLines, eq(orderLines.id, returns.orderLineId)).where(and(eq(orderLines.orderId, orders.id), inArray(returns.status, [...OPEN_RETURN])));
+  const theirReturn = db.select({ one: sql`1` }).from(returns).innerJoin(orderLines, eq(orderLines.id, returns.orderLineId)).where(and(eq(orderLines.orderId, orders.id), or(inArray(returns.status, [...OPEN_RETURN]), and(eq(returns.status, 'received'), eq(returns.resolution, 'replacement')))));
   const theirRefund = db.select({ one: sql`1` }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId)).where(and(eq(payments.orderId, orders.id), ne(refunds.status, 'done')));
   const theirCash = db.select({ one: sql`1` }).from(payments).where(and(eq(payments.orderId, orders.id), isNull(payments.reference)));
   return db.select().from(orders).where(or(
@@ -78,7 +84,7 @@ function statusOf(order: OrderRow, asked: ReturnRow[], owed: number, sent: numbe
 const STEPS: Readonly<Record<string, string>> = {
   pending_payment: 'Waiting for payment', payment_failed: 'Payment failed', confirmed: 'Order confirmed', paid: 'Payment received', packed: 'Packed', shipped: 'Shipped',
   delivered: 'Delivered', rto: 'Parcel came back', cancelled: 'Cancelled', 'return:requested': 'Return requested', 'return:approved': 'Return approved', 'return:rejected': 'Return rejected',
-  'return:received': 'Return received', 'return:closed': 'Return closed', 'return:refunded': 'Return refunded',
+  'return:received': 'Return received', 'return:closed': 'Return closed', 'return:refunded': 'Return refunded', 'return:replaced': 'Replacement sent',
 };
 function stepName({ status, note }: EventRow): string {
   if (status === 'refund:due') return `Refund of ${money(Number(note))} due`;
@@ -94,6 +100,7 @@ async function fullOrders(db: Reader): Promise<{ order: AdminOrder; row: OrderRo
   const lines = Map.groupBy(await db.select().from(orderLines).where(inArray(orderLines.orderId, ids)).orderBy(asc(orderLines.id)), (l) => l.orderId);
   const history = Map.groupBy(await db.select({ event: orderEvents, who: staff.name }).from(orderEvents).leftJoin(staff, eq(staff.id, orderEvents.staffId)).where(inArray(orderEvents.orderId, ids)).orderBy(asc(orderEvents.createdAt)), (e) => e.event.orderId);
   const parcels = Map.groupBy(await db.select().from(shipments).where(inArray(shipments.orderId, ids)).orderBy(asc(shipments.shippedAt), asc(shipments.warehouseId)), (p) => p.orderId);
+  const booked = Map.groupBy(await db.select().from(courierBookings).where(and(inArray(courierBookings.orderId, ids), isNull(courierBookings.cancelledAt))), (b) => b.orderId);
   const paid = Map.groupBy(await db.select().from(payments).where(inArray(payments.orderId, ids)).orderBy(asc(payments.createdAt)), (p) => p.orderId);
   const asked = Map.groupBy(await db.select({ request: returns, line: orderLines }).from(returns).innerJoin(orderLines, eq(orderLines.id, returns.orderLineId)).where(inArray(orderLines.orderId, ids)).orderBy(asc(returns.createdAt)), (r) => r.line.orderId);
   const sentBack = Map.groupBy(await db.select({ refund: refunds, payment: payments }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId)).where(inArray(payments.orderId, ids)).orderBy(asc(refunds.createdAt)), (m) => m.payment.orderId);
@@ -104,7 +111,7 @@ async function fullOrders(db: Reader): Promise<{ order: AdminOrder; row: OrderRo
   return rows.map((o) => {
     const own = lines.get(o.id) ?? [];
     const requests = asked.get(o.id) ?? [];
-    const back = requests.filter((r) => BACK.includes(r.request.status)).map((r) => r.line);
+    const back = requests.filter((r) => BACK.includes(r.request.status) && r.request.resolution === 'refund').map((r) => r.line);
     const sums = sentBack.get(o.id) ?? [];
     const total = (done: boolean): number => rupees(sums.filter((m) => (m.refund.status === 'done') === done).reduce((n, m) => n + m.refund.amountPaise, 0));
     const [owed, refunded] = [total(false), total(true)];
@@ -124,8 +131,11 @@ async function fullOrders(db: Reader): Promise<{ order: AdminOrder; row: OrderRo
       events: steps.map(({ event, who }) => ({ what: stepName(event), at: event.createdAt.toISOString(), who: who ?? '' })),
       shipment: sent[0] ? { courier: sent[0].courier, tracking: sent[0].tracking } : null,
       shipments: sent.map((p) => ({ courier: p.courier, tracking: p.tracking, url: p.trackingUrl, warehouseId: p.warehouseId })),
+      bookings: (booked.get(o.id) ?? []).map((b) => ({ warehouseId: b.warehouseId, courier: b.courier, tracking: b.awb, labelUrl: b.labelUrl })),
+      canBook: o.status === 'packed' && courierOn(),
+      replacementDue: requests.some((r) => r.request.status === 'received' && r.request.resolution === 'replacement'),
       cancelled: o.status === 'cancelled' ? { reason: cancelLabel(o.cancelReason ?? ''), note: o.cancelNote ?? '' } : null,
-      returns: requests.map(({ request, line }) => ({ key: request.id, bookId: line.bookId, title: line.title, format: line.format, qty: request.qty, reason: returnLabel(request.reason), note: request.note, status: request.status, rejected: request.rejectedReason ?? '' })),
+      returns: requests.map(({ request, line }) => ({ key: request.id, bookId: line.bookId, title: line.title, format: line.format, qty: request.qty, reason: returnLabel(request.reason), note: request.note, status: request.status, resolution: request.resolution, rejected: request.rejectedReason ?? '' })),
       return: back.length ? { reason: returnLabel(requests[0]?.request.reason ?? ''), lines: back.map((l) => ({ bookId: l.bookId, format: l.format, qty: l.qty, warehouseId: l.warehouseId })) } : null,
       refunds: sums.map(({ refund, payment }) => ({ id: refund.id, amount: rupees(refund.amountPaise), status: refund.status, reference: refund.reference ?? '', byHand: !payment.gatewayPaymentId,
         payTo: refund.status === 'done' ? null : requests.find((r) => r.request.id === refund.returnId)?.request.refundTo ?? null })),
@@ -140,7 +150,7 @@ async function fullOrders(db: Reader): Promise<{ order: AdminOrder; row: OrderRo
 
 /* Enough for totals, with nothing about the person who ordered. */
 const withoutCustomer = (o: AdminOrder): AdminOrder => ({
-  ...o, customer: '', email: '', phone: '', street: '', city: '', pincode: '', events: [], shipment: null, shipments: [], cancelled: null, remittance: null, invoice: '', creditNotes: [],
+  ...o, customer: '', email: '', phone: '', street: '', city: '', pincode: '', events: [], shipment: null, shipments: [], bookings: [], canBook: false, replacementDue: false, cancelled: null, remittance: null, invoice: '', creditNotes: [],
   returns: o.returns.map((r) => ({ ...r, note: '', rejected: '' })), refunds: o.refunds.map((r) => ({ ...r, reference: '', payTo: null })),
 });
 
@@ -209,6 +219,11 @@ export async function shipOrder(id: string, { parcels }: z.infer<typeof ParcelsI
   await sendWaitingNotices(id);
 }
 
+export async function bookParcels(id: string, person: StaffMember): Promise<void> {
+  await bookCourier(id);
+  await database().transaction((tx) => logActivity(tx, person, 'Booked a courier', id));
+}
+
 /* Each order is packed by itself, so one that has just been cancelled does not hold up the rest. */
 export const PackingInput = z.object({ ids: z.array(z.string()).min(1, 'Choose at least one order.').max(200, 'Pack up to 200 orders at a time.') });
 export async function packOrders({ ids }: z.infer<typeof PackingInput>, person: StaffMember): Promise<void> {
@@ -242,6 +257,14 @@ export async function decideReturn(id: string, { to, reason }: z.infer<typeof De
   const orderId = await orderOfReturn(id);
   await moveReturn(id, to, { staffId: person.id, reason, also: (tx) => logActivity(tx, person, `Return ${to}`, orderId) });
   await sendWaitingNotices(orderId);
+}
+
+export const ReplacementInput = z.object({ courier: z.string(), tracking: z.string() });
+export async function shipReplacement(id: string, parcel: z.infer<typeof ReplacementInput>, person: StaffMember): Promise<void> {
+  await sendReplacement(id, parcel, { staffId: person.id, also: (tx) => logActivity(tx, person, 'Sent a replacement', id) });
+}
+export async function refundReplacement(id: string, person: StaffMember): Promise<void> {
+  await refundInstead(id, { staffId: person.id, also: (tx) => logActivity(tx, person, 'Chose to refund instead of replacing', id) });
 }
 
 export const ReceivedInput = z.object({ restock: z.boolean() });

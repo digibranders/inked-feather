@@ -17,7 +17,7 @@ export const codePurpose = pgEnum('code_purpose', ['staff', 'customer']);
 export const orderStatus = pgEnum('order_status', ['pending_payment', 'confirmed', 'paid', 'packed', 'shipped', 'delivered', 'rto', 'cancelled']);
 export const paymentMethod = pgEnum('payment_method', ['UPI', 'Card', 'COD']);
 export const paymentStatus = pgEnum('payment_status', ['created', 'paid', 'failed', 'refunded', 'part_refunded', 'cash_due', 'cash_received']);
-export const returnStatus = pgEnum('return_status', ['requested', 'approved', 'received', 'refunded', 'rejected', 'closed']);
+export const returnStatus = pgEnum('return_status', ['requested', 'approved', 'received', 'refunded', 'rejected', 'closed', 'replaced']);
 export const stockReason = pgEnum('stock_reason', ['opening', 'reserved', 'released', 'sold', 'returned', 'moved', 'printed', 'corrected']);
 export const reviewState = pgEnum('review_state', ['pending', 'approved', 'hidden']);
 
@@ -355,6 +355,29 @@ export const shipments = pgTable('shipments', {
 /* Where a customer wants the money for a book they paid for in cash. */
 export type RefundTo = { kind: 'upi'; upi: string } | { kind: 'bank'; name: string; account: string; ifsc: string };
 
+/* A signed-in customer's cart, so it is the same on every device. Only the choices are kept; prices are worked out afresh. */
+export const carts = pgTable('carts', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  lines: jsonb('lines').$type<{ bookId: string; format: 'hardcover' | 'paperback' | 'ebook'; qty: number }[]>().notNull().default([]),
+  updatedAt: updated(),
+  remindedAt: at('reminded_at'),
+});
+
+/* A parcel booked through Shiprocket: one for each warehouse an order leaves from. */
+export const courierBookings = pgTable('courier_bookings', {
+  orderId: text('order_id').notNull().references(() => orders.id),
+  warehouseId: text('warehouse_id').notNull().references(() => warehouses.id),
+  srOrderId: integer('sr_order_id').notNull(),
+  shipmentId: integer('shipment_id').notNull(),
+  awb: text('awb').notNull().default(''),
+  courier: text('courier').notNull().default(''),
+  labelUrl: text('label_url').notNull().default(''),
+  state: text('state', { enum: ['booked', 'moving', 'delivered', 'returned'] }).notNull().default('booked'),
+  cancelledAt: at('cancelled_at'),
+  checkedAt: at('checked_at'),
+  createdAt: created(),
+}, (t) => [primaryKey({ columns: [t.orderId, t.warehouseId] }), index('courier_bookings_awb').on(t.awb)]);
+
 export const returns = pgTable('returns', {
   id: id(),
   orderLineId: uuid('order_line_id').notNull().references(() => orderLines.id),
@@ -364,6 +387,10 @@ export const returns = pgTable('returns', {
   status: returnStatus('status').notNull().default('requested'),
   rejectedReason: text('rejected_reason'),
   refundTo: jsonb('refund_to').$type<RefundTo>(),
+  /* A damaged or wrong book can be swapped for another copy instead of being refunded. */
+  resolution: text('resolution', { enum: ['refund', 'replacement'] }).notNull().default('refund'),
+  replacementCourier: text('replacement_courier').notNull().default(''),
+  replacementTracking: text('replacement_tracking').notNull().default(''),
   createdAt: created(),
   updatedAt: updated(),
 }, (t) => [index('returns_line').on(t.orderLineId)]);
