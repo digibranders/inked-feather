@@ -115,16 +115,6 @@ main { width: 100%; max-width: 1240px; padding: 24px var(--gutter) 64px; outline
 .status { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; font-size: var(--t-13); }
 
 /* Chart */
-.chart { padding: 12px 16px 12px; }
-.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
-.chart .grid-line { stroke: var(--line); stroke-width: 1; }
-.chart .axis { fill: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
-.chart .col { fill: #c3cbdc; }
-.chart .col.is-today { fill: var(--accent); }
-.chart .hit { fill: transparent; }
-.chart g:hover .col { fill: var(--accent); }
-.chart-read { min-height: 20px; margin-bottom: 4px; font-size: var(--t-13); color: var(--text-2); }
-.chart-read strong { color: var(--text); font-weight: 500; }
 
 /* ---- toolbar ---- */
 .tabs { display: flex; gap: 2px; margin-bottom: 12px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
@@ -570,11 +560,6 @@ th.sr, td.sr { width: 1%; white-space: nowrap; color: var(--text-3); font-varian
 .wa-delta { margin-left: 8px; padding: 2px 6px; border-radius: 5px; font-size: var(--t-12); font-style: normal; vertical-align: 3px; background: #f0f0f2; color: var(--text-2); }
 .wa-delta.is-good { background: #e3f3e8; color: var(--green); }
 .wa-delta.is-bad { background: #fbe9e7; color: var(--red); }
-.wa .chart .line { fill: none; stroke: var(--blue); stroke-width: 1.5; }
-.wa .chart .line.is-partial { stroke-dasharray: 3 4; }
-.wa .chart .area { fill: var(--blue); opacity: .13; }
-.wa .chart .point { fill: var(--blue); opacity: 0; }
-.wa .chart g:hover .point { opacity: 1; }
 .wa-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; }
 .wa-panel { grid-column: span 3; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
 .wa-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--line); }
@@ -604,7 +589,6 @@ th.sr, td.sr { width: 1%; white-space: nowrap; color: var(--text-3); font-varian
 .wa-logo { display: inline-block; width: 16px; height: 16px; margin-right: 8px; vertical-align: -3px; }
 .wa-bar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
 .wa-bar .wa-switch { margin-left: auto; }
-.wa .chart .point.is-shown { opacity: 1; }
 .wa-pick { position: relative; }
 .wa-seg { display: flex; }
 .wa-range { display: grid; place-items: center; width: 40px; height: 32px; padding: 0; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius) 0 0 var(--radius); color: var(--text-2); cursor: pointer; }

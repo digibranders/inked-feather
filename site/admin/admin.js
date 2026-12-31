@@ -140,11 +140,11 @@
   const allowed = (permission) => Boolean(me) && (!permission || A.can(me.role, permission));
   const PAGE_PERMS = { overview: 'overview', orders: 'orders.view', payments: 'payments.view', books: 'books.view', inventory: 'inventory.view', authors: 'books.view', reviews: 'reviews', offers: 'offers', staff: 'staff' };
   const ACTION_PERMS = {
-    'bulk-pack': 'orders.fulfil', 'bulk-slips': 'orders.fulfil', 'order-next': 'orders.fulfil', 'order-rto': 'orders.fulfil', 'return-receive': 'orders.fulfil',
+    'bulk-pack': 'orders.fulfil', 'bulk-slips': 'orders.fulfil', 'order-next': 'orders.fulfil', 'order-rto': 'orders.fulfil', 'return-receive': 'orders.fulfil', 'return-refund': 'orders.manage',
     'doc-slip': 'orders.fulfil', 'doc-credit': 'orders.refund', 'doc-invoice': 'orders.view', export: 'orders.view', 'order-cancel': 'orders.manage', 'return-approve': 'orders.manage', 'return-close': 'orders.manage', 'ebook-remove': 'books.edit', 'staff-twostep': 'staff', 'role-delete': 'staff', 'backup-download': 'settings', 'restore-apply': 'settings', 'import-apply': 'books.edit', 'books-export': 'books.view', 'offer-show': 'offers',
     'order-refund': 'orders.refund', review: 'reviews', 'offer-toggle': 'offers', 'staff-toggle': 'staff', remit: 'payments.record',
   };
-  const FORM_PERMS = { role: 'staff', author: 'books.edit', book: 'books.edit', move: 'inventory.move', offer: 'offers', ship: 'orders.fulfil', reject: 'orders.manage', invite: 'staff', remit: 'payments.record' };
+  const FORM_PERMS = { role: 'staff', author: 'books.edit', book: 'books.edit', move: 'inventory.move', offer: 'offers', ship: 'orders.fulfil', replacement: 'orders.fulfil', reject: 'orders.manage', invite: 'staff', remit: 'payments.record' };
   const DRAWER_PERMS = { order: 'orders.view', book: 'books.edit', 'new-book': 'books.edit', move: 'inventory.move', author: 'books.edit', 'new-author': 'books.edit', 'new-offer': 'offers', 'new-role': 'staff', backup: 'settings', import: 'books.edit', invite: 'staff', remit: 'payments.record' };
 
   const EXTRA_TASKS = [];
@@ -294,24 +294,12 @@
   /* ---- overview ---- */
   /* Small amounts in full, thousands shortened: ₹250, ₹2.5k. */
   const axisMoney = (rupees) => (rupees < 1000 ? `₹${Math.round(rupees)}` : `₹${Number((rupees / 1000).toFixed(1))}k`);
-  function chart() {
+  function salesChart() {
     const days = lastDays(30);
-    const max = Math.max(...days.map((d) => d.revenue), 100);
-    const step = 10 ** (String(Math.round(max)).length - 1);
-    const top = Math.ceil(max / step) * step;
-    const W = 720; const H = 200; const left = 44; const bottom = 20;
-    const slot = (W - left) / days.length;
-    const y = (v) => (H - bottom) - (v / top) * (H - bottom - 8);
-    const grid = [0, 0.5, 1].map((f) => `<line class="grid-line" x1="${left}" x2="${W}" y1="${y(top * f)}" y2="${y(top * f)}"/>
-      <text class="axis" x="${left - 8}" y="${y(top * f) + 4}" text-anchor="end">${f ? axisMoney(top * f) : '0'}</text>`).join('');
-    const cols = days.map((d, i) => `<g data-chart="${day(d.date)}|${money(d.revenue)}|${plural(d.orders, 'order')}">
-      <rect class="hit" x="${left + i * slot}" y="0" width="${slot}" height="${H - bottom}"/>
-      <rect class="col ${i === days.length - 1 ? 'is-today' : ''}" x="${left + i * slot + 3}" y="${y(d.revenue)}" width="${slot - 6}" height="${H - bottom - y(d.revenue)}" rx="2"/></g>`).join('');
-    const labels = days.map((d, i) => (i % 7 === 1 ? `<text class="axis" x="${left + i * slot + slot / 2}" y="${H - 4}" text-anchor="middle">${day(d.date)}</text>` : '')).join('');
     const total = days.reduce((sum, d) => sum + d.revenue, 0);
+    const series = days.map((d) => ({ value: d.revenue, label: day(d.date), short: day(d.date) }));
     return `<section class="panel"><div class="panel-head"><h2>Sales, last 30 days</h2><p class="num">${money(total)}</p></div>
-      <div class="chart"><p class="chart-read num" id="chart-read" data-idle="Point at a day to read it">Point at a day to read it</p>
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily sales for the last 30 days, ${money(total)} in total">${grid}${cols}${labels}</svg></div></section>`;
+      ${window.IFChart.place('sales', { series, open: true, height: 220, name: 'Sales', format: money, axis: axisMoney })}</section>`;
   }
 
   /* What needs someone, for the overview and the bell. "quiet" is worth knowing but not worth a number on the bell. */
@@ -333,47 +321,97 @@
   }
   const taskList = (tasks) => tasks.map((t) => `<li><a href="${t.href}"><span class="dot ${t.tone}"></span><span><strong>${t.title}</strong><small>${t.note}</small></span><b class="num">${t.count}</b>${icon('chevron')}</a></li>`).join('') || '<li class="empty">Nothing is waiting.</li>';
 
-  function overview() {
-    const days = lastDays(14);
-    const today = days[13];
-    const week = days.slice(7).reduce((sum, d) => sum + d.revenue, 0);
-    const before = days.slice(0, 7).reduce((sum, d) => sum + d.revenue, 0);
-    const change = before ? Math.round(((week - before) / before) * 100) : 0;
+  /* A figure in its own card. "count" makes a number roll up when the page arrives. */
+  const stat = (label, value, note, { count, format = 'count', tone = '' } = {}) => `<div class="ov-stat"><p>${label}</p><div class="ov-stat-body">
+    <strong class="num" ${count === undefined ? '' : `data-count="${count}" data-format="${format}"`}>${value}</strong><small class="num ${tone}">${note}</small></div></div>`;
+  function against(now, before) {
+    const change = window.IFFigures.percentChange(now, before);
+    if (change === null) return ['No sales the week before', ''];
+    if (!change) return ['Same as the week before', ''];
+    return [`<b>${change > 0 ? '↑' : '↓'} ${Math.abs(change)}%</b> on the week before`, change > 0 ? 'ov-up' : 'ov-down'];
+  }
+  function figureCards() {
     const toPack = store.orders.filter((o) => o.status === 'paid');
-    const tasks = waiting();
-    const drafts = D.BOOKS.filter((b) => b.status === 'draft').length;
-
-    const cell = (label, value, note) => `<div class="strip-cell"><dt>${label}</dt><dd class="num">${value}</dd><small class="num">${note}</small></div>`;
-    let cells;
     if (allowed('sales.view')) {
-      const weekOrders = days.slice(7).reduce((sum, d) => sum + d.orders, 0);
-      cells = [cell('Orders today', today.orders, money(today.revenue)), cell('Sales this week', money(week), !before ? 'No sales the week before' : change ? `${change > 0 ? 'Up' : 'Down'} ${Math.abs(change)}% on the week before` : 'Same as the week before'),
-        cell('Waiting to be packed', toPack.length, toPack.length ? `Across ${plural(new Set(toPack.map((o) => o.warehouse)).size, 'warehouse')}` : 'Nothing to pack'), cell('Average order', money(Math.round(week / Math.max(1, weekOrders))), 'Last 7 days')];
-    } else if (allowed('orders.fulfil')) {
-      cells = [cell('Waiting to be packed', toPack.length, 'Paid orders'), cell('To hand over', countBy('packed'), 'Packed parcels'),
-        cell('On the way', countBy('shipped'), 'Shipped'), cell('Coming back', countBy('return_approved') + countBy('rto'), 'Returns and failed deliveries')];
-    } else {
-      cells = [cell('Titles', D.BOOKS.length - drafts, 'Live on the store'), cell('Drafts', drafts, 'Not yet visible'),
-        cell('Reviews waiting', pendingReviews(), 'To approve'), cell('Live offers', store.offers.filter((o) => o.active).length, 'Discount codes')];
+      const days = lastDays(14);
+      const sum = (list, key) => list.reduce((total, d) => total + d[key], 0);
+      const [before, week] = [days.slice(0, 7), days.slice(7)];
+      const average = (list) => Math.round(sum(list, 'revenue') / Math.max(1, sum(list, 'orders')));
+      const [weekNote, weekTone] = against(sum(week, 'revenue'), sum(before, 'revenue'));
+      const [averageNote, averageTone] = against(average(week), average(before));
+      const today = days.at(-1);
+      return [
+        stat('Orders today', today.orders, money(today.revenue), { count: today.orders }),
+        stat('Sales this week', money(sum(week, 'revenue')), weekNote, { count: sum(week, 'revenue'), format: 'money', tone: weekTone }),
+        stat('Average order', money(average(week)), averageNote, { count: average(week), format: 'money', tone: averageTone }),
+        stat('Waiting to be packed', toPack.length, toPack.length ? `Across ${plural(new Set(toPack.map((o) => o.warehouse)).size, 'warehouse')}` : 'Nothing to pack', { count: toPack.length }),
+      ];
     }
+    const counted = (label, value, note) => stat(label, value, note, { count: value });
+    if (allowed('orders.fulfil')) {
+      return [counted('Waiting to be packed', toPack.length, 'Paid orders'), counted('To hand over', countBy('packed'), 'Packed parcels'),
+        counted('On the way', countBy('shipped'), 'Shipped'), counted('Coming back', countBy('return_approved') + countBy('rto'), 'Returns and failed deliveries')];
+    }
+    const drafts = D.BOOKS.filter((b) => b.status === 'draft').length;
+    return [counted('Titles', D.BOOKS.length - drafts, 'Live on the store'), counted('Drafts', drafts, 'Not yet visible'),
+      counted('Reviews waiting', pendingReviews(), 'To approve'), counted('Live offers', store.offers.filter((o) => o.active).length, 'Discount codes')];
+  }
 
+  /* Where the orders stand, from packing to the door. */
+  function orderFlow() {
+    const delivered = store.orders.filter((o) => o.status === 'delivered' && D.TODAY - new Date(o.placed) < 30 * 86400000).length;
+    const steps = [['To pack', 'paid', countBy('paid')], ['Packed', 'packed', countBy('packed')], ['Shipped', 'shipped', countBy('shipped')], ['Delivered', 'delivered', delivered]];
+    return `<section class="panel ov-flow" aria-label="Where orders are, delivered counted over 30 days"><ol>${steps.map(([label, tab, count]) => `
+      <li><a href="#/orders?tab=${tab}"><b class="num">${count}</b><span>${label}</span></a></li>`).join('')}</ol></section>`;
+  }
+
+  /* Returns and reviews that need a yes or no, answered from here. A return comes first: someone is waiting. */
+  function approvals() {
+    if (!allowed('orders.manage') && !allowed('reviews')) return '';
+    const asked = !allowed('orders.manage') ? [] : store.orders.flatMap((o) => (P.online
+      ? (o.returns || []).filter((r) => r.status === 'requested').map((r) => ({ o, key: r.key, why: r.reason }))
+      : o.status === 'return_requested' ? [{ o, key: '', why: (o.return && o.return.reason) || 'No reason given' }] : []));
+    const returns = asked.map(({ o, key, why }) => ({
+      title: `Return from ${o.customer}`, note: `${o.id} · ${money(o.total)} · ${why}`,
+      buttons: `<button type="button" class="btn btn-primary" data-action="return-approve" data-id="${esc(o.id)}" data-key="${esc(key)}">Approve return</button><a class="btn" href="#/orders?open=${esc(o.id)}">Look first</a>`,
+    }));
+    const reviews = !allowed('reviews') ? [] : store.reviews.filter((r) => r.state === 'pending').map((r) => ({
+      title: `${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)} from ${r.reviewer}`, note: r.text,
+      buttons: `<button type="button" class="btn" data-action="review" data-state="approved" data-id="${esc(r.id)}">Approve</button><button type="button" class="btn" data-action="review" data-state="hidden" data-id="${esc(r.id)}">Hide</button>`,
+    }));
+    const all = [...returns, ...reviews];
+    const cards = all.slice(0, 3).map((c) => `<li class="ov-card"><p><strong>${esc(c.title)}</strong><small>${esc(c.note)}</small></p><div>${c.buttons}</div></li>`).join('');
+    return `<section class="panel"><div class="panel-head"><h2>Needs your OK</h2><p class="num">${all.length}</p></div>
+      <ul class="ov-cards">${cards || '<li class="empty">All done.</li>'}</ul></section>`;
+  }
+
+  function latestOrders() {
+    if (!allowed('orders.view')) return '';
+    const rows = store.orders.slice(0, 6).map((o) => `<li><a href="#/orders?open=${o.id}"><span class="dot ${STATUS[o.status][1]}"></span>
+      <span><strong>${esc(o.customer)}</strong><small class="num">${o.id} · ${time(o.placed)}</small></span><b class="num">${money(o.total)}</b>${icon('chevron')}</a></li>`).join('');
+    return `<section class="panel"><div class="panel-head"><h2>Latest orders</h2><a class="link" href="#/orders">All orders</a></div>
+      <ul class="todo">${rows || '<li class="empty">No orders yet.</li>'}</ul></section>`;
+  }
+
+  function sellingBest() {
+    if (!allowed('sales.view') && !allowed('books.view')) return '';
     const best = [...unitsByBook()].filter(([id]) => D.bookById(id)).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    const side = [
-      allowed('orders.view') ? `<section class="panel"><div class="panel-head"><h2>Latest orders</h2><a class="link" href="#/orders">All orders</a></div>
-        <ul class="todo">${store.orders.slice(0, 6).map((o) => `<li><a href="#/orders?open=${o.id}"><span class="dot ${STATUS[o.status][1]}"></span>
-          <span><strong>${esc(o.customer)}</strong><small class="num">${o.id} · ${time(o.placed)}</small></span><b class="num">${money(o.total)}</b>${icon('chevron')}</a></li>`).join('')}</ul></section>` : '',
-      allowed('sales.view') || allowed('books.view') ? `<section class="panel"><div class="panel-head"><h2>Selling best</h2><p>30 days</p></div>
-        <table class="best"><tbody>${best.map(([id, units]) => { const b = D.bookById(id); return `<tr><td><span class="thumb-cell">${thumb(id)}<span><span class="cell-main">${esc(b.title)}</span><span class="cell-sub">${esc(b.author)}</span></span></span></td><td class="r num">${units}</td></tr>`; }).join('')}</tbody></table></section>` : '',
-    ].join('');
+    const rows = best.map(([id, units]) => { const b = D.bookById(id); return `<tr><td><span class="thumb-cell">${thumb(id)}<span><span class="cell-main">${esc(b.title)}</span><span class="cell-sub">${esc(b.author)}</span></span></span></td><td class="r num">${units}</td></tr>`; }).join('');
+    return `<section class="panel"><div class="panel-head"><h2>Selling best</h2><p>30 days</p></div>
+      ${rows ? `<table class="best"><tbody>${rows}</tbody></table>` : '<p class="empty">Nothing has sold yet.</p>'}</section>`;
+  }
+
+  function overview() {
     return `${head('Overview', D.TODAY.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }))}
-      <dl class="strip">${cells.join('')}</dl>
+      <div class="ov-stats">${figureCards().join('')}</div>
+      ${allowed('orders.view') ? orderFlow() : ''}
       <div class="cols">
         <div class="stack">
           <section class="panel"><div class="panel-head"><h2>To do</h2></div>
-            <ul class="todo">${taskList(tasks)}</ul></section>
-          ${allowed('sales.view') ? chart() : ''}
+            <ul class="todo">${taskList(waiting())}</ul></section>
+          ${allowed('sales.view') ? salesChart() : ''}
         </div>
-        <div class="stack">${side}</div>
+        <div class="stack">${approvals()}${latestOrders()}${sellingBest()}</div>
       </div>`;
   }
 
@@ -381,7 +419,7 @@
   const shipsFrom = (o) => o.warehouses || [o.warehouse].filter(Boolean);
   /* A cancelled order stays under Cancelled once its money is sent back. */
   const isCancelled = (o) => o.status === 'cancelled' || Boolean(o.cancelled);
-  const inTab = (o, tab) => tab === 'all' || (tab === 'returns' ? RETURNS.includes(o.status) : tab === 'cancelled' ? isCancelled(o) : o.status === tab);
+  const inTab = (o, tab) => tab === 'all' || (tab === 'returns' ? RETURNS.includes(o.status) || o.replacementDue : tab === 'cancelled' ? isCancelled(o) : o.status === tab);
   function filteredOrders() {
     const { tab, q, warehouse: wh } = ui.orders;
     const needle = q.trim().toLowerCase();
@@ -418,7 +456,7 @@
 
   function orders() {
     const items = [['all', 'All', store.orders.length], ...['paid', 'packed', 'shipped', 'delivered'].map((s) => [s, STATUS[s][0], countBy(s)]),
-      ['returns', 'Returns', store.orders.filter((o) => RETURNS.includes(o.status)).length], ['cancelled', STATUS.cancelled[0], store.orders.filter(isCancelled).length]];
+      ['returns', 'Returns', store.orders.filter((o) => RETURNS.includes(o.status) || o.replacementDue).length], ['cancelled', STATUS.cancelled[0], store.orders.filter(isCancelled).length]];
     return `${head('Orders', P.online ? 'The last 90 days, and older ones that still need something' : 'The last 30 days', '<button type="button" class="btn" data-action="export">Export CSV</button>')}
       ${tabs('orders', ui.orders.tab, items)}
       <div class="tools">${searchField('orders', ui.orders.q, P.online ? 'Search order, name, phone or city' : 'Search order, customer or city')}
@@ -1379,6 +1417,13 @@
   const palette = $('#palette');
   const PAGES = [['overview', 'Overview'], ['orders', 'Orders'], ['payments', 'Payments'], ['books', 'Books'], ['inventory', 'Inventory'], ['authors', 'Authors'], ['reviews', 'Reviews'], ['offers', 'Offers'], ['staff', 'Staff']];
   let paletteAt = 0;
+  /* A result wears the icon of the page it opens: the sidebar's for a page, its kind's for a record. */
+  const RECORD_GLYPHS = { book: 'books', order: 'orders', customer: 'customers', trade: 'trade', script: 'submissions' };
+  const glyphOf = (to) => {
+    const [kind, id] = to.split(':');
+    if (kind !== 'page') return RECORD_GLYPHS[kind];
+    return (NAV.flatMap(([, links]) => links).find(([page]) => page === id) || [])[2];
+  };
 
   function paletteResults(query) {
     const q = query.trim().toLowerCase();
@@ -1390,7 +1435,7 @@
       ...EXTRA_SEARCH.map((find) => find(q, match)),
     ].filter(([, items]) => items.length);
     let i = -1;
-    return groups.map(([title, items]) => `<h3>${title}</h3>${items.map((item) => { i += 1; return `<button type="button" role="option" class="palette-item" data-action="go" data-go="${esc(item.go)}" aria-selected="${i === paletteAt}">${esc(item.label)}<small>${esc(item.note)}</small></button>`; }).join('')}`).join('')
+    return groups.map(([title, items]) => `<h3>${title}</h3>${items.map((item) => { i += 1; return `<button type="button" role="option" class="palette-item" data-action="go" data-go="${esc(item.go)}" aria-selected="${i === paletteAt}">${icon(glyphOf(item.go))}<span>${esc(item.label)}</span><small>${esc(item.note)}</small></button>`; }).join('')}`).join('')
       || '<p class="empty">Nothing matches that.</p>';
   }
 
@@ -1515,7 +1560,7 @@
   function orderChange(id, change, message) {
     change(store.orders.find((o) => o.id === id));
     render();
-    drawers.order(id);
+    if (drawer.open) drawers.order(id);
     toast(message);
   }
 
@@ -1937,15 +1982,6 @@
       event.preventDefault();
       go(items[paletteAt].dataset.go);
     }
-  });
-
-  document.addEventListener('pointerover', (event) => {
-    const column = event.target.closest('[data-chart]');
-    const read = $('#chart-read');
-    if (!read) return;
-    if (!column) { read.textContent = read.dataset.idle; return; }
-    const [date, value, count] = column.dataset.chart.split('|');
-    read.innerHTML = `<strong>${date}</strong> · ${value}${count ? ` from ${count}` : ''}`;
   });
 
   Object.assign(LISTS, { orders: ordersList, books: booksList, inventory: stockList, payments: paymentsList });

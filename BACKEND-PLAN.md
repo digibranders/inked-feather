@@ -32,10 +32,10 @@ What helps us: the rules are already written and tested (pricing, stock, cancell
 | Database code | Drizzle, with migrations kept in git | Typed queries, and every change to the tables is recorded. |
 | Files | Vercel Blob: public for covers, private for e-books | Vercel functions accept at most 4.5 MB, so files upload straight from the browser with a short-lived permit. |
 | Sign-in | Our own small module, `web/lib/server/staff-auth.ts` | First planned with Better Auth, but its two-step sign-in is built around passwords and we only use codes. Ours is short and has its own tests. |
-| Payments | Razorpay | UPI, cards and refunds in one place. |
-| Email | Resend | Order emails and sign-in codes. |
+| Payments | Cashfree (chosen 30 December 2026) | UPI, cards and refunds in one place. The connection is built and tested against a stand-in; it has not yet run with real sandbox keys. |
+| Email | Brevo (chosen 30 December 2026) | Order emails and sign-in codes. The connection is built and tested against a stand-in; it has not yet sent through a real account. |
 | SMS | MSG91, second step | India requires DLT registration before any SMS. Email codes work until it is approved. |
-| Courier | Typed in by staff first, Shiprocket later | The admin already has courier and tracking fields. |
+| Courier | Shiprocket, with typing by hand still possible (built 30 December 2026) | Staff press "Book courier" on a packed order. Built and tested against a stand-in; Shiprocket has no test mode, so check the first real booking, especially the cash to collect. |
 
 Two copies of everything: a **test** copy for `development` and a **live** copy for `main`. Test orders never mix with real ones.
 
@@ -106,7 +106,7 @@ I used the shop on a phone as a new customer, from a shared link to an order. Th
 | News about an order was only in email | Done: an Updates page with a count on the account icon | 4 |
 | Customers had no messages on their phone | Done: web push for order steps, returns and refunds (`push.ts`, `push-crypto.ts`, `sw.js`, table `push_devices`). Its key comes from `AUTH_SECRET`, so changing that secret means customers turn it on again. Needs https. iPhones need the shop on the home screen | 4 |
 | Nobody asked buyers for a review | Done: one email a week after delivery, sent by `/api/jobs/orders` | 4 |
-| Contact details, returns, privacy and terms are placeholders | Words from the client. Razorpay checks these pages | 6 |
+| Contact details, returns, privacy and terms are placeholders | Words from the client. Cashfree checks these pages | 6 |
 | An unpaid order holds its stock for ever | Done: released after 30 minutes | 2 |
 
 ## 5. Database tables
@@ -126,12 +126,12 @@ An order line keeps its own copy of the title, price and tax. Changing a book la
 1. **Money:** every total is worked out on the server.
 2. **Stock:** taking a copy is one locked step, so two people cannot buy the last one.
 3. **Unpaid orders:** held stock is released after 30 minutes. The server does this now. A scheduled call to `/api/jobs/orders` must be set up when it goes live.
-4. **Payment:** an order is paid only when Razorpay's signed message says so. The same message arriving twice changes nothing.
+4. **Payment:** an order is paid only when Cashfree says so: our server asks it, or reads a message it has signed. The same message arriving twice changes nothing.
 5. **Permissions:** checked on the server for every admin action. Hiding a button is not security.
 6. **Orders are private:** order numbers can be guessed, so a guest needs their browser session or a secret link from the email.
 7. **Refunds:** need the refund permission, cannot exceed what was paid, and are written to the activity log.
 8. **Codes:** 5 minutes, 5 tries, 30 seconds between sends, and a daily limit per number and per address.
-9. **Card details:** never touch our server. Razorpay's window collects them.
+9. **Card details:** never touch our server. Cashfree's window collects them.
 
 ## 7. Order of work
 
@@ -145,8 +145,8 @@ Each phase ends with something you can open and test.
 Inviting staff and changing roles, two-step sign-in, books, authors, files, stock, offers, home page, settings, activity log. The shop reads its books from the database.
 *Done when:* you add a book in the admin on your computer and see it on your phone.
 
-**Phase 2: Customers can order** (built on this computer, with a test payment page until the Razorpay account exists)
-Sign-in codes by email, profile, addresses, saved books, delivery check, checkout with COD, then Razorpay in test mode, order emails.
+**Phase 2: Customers can order** (built on this computer, with a test payment page until the Cashfree account exists)
+Sign-in codes by email, profile, addresses, saved books, delivery check, checkout with COD, then Cashfree in test mode, order emails.
 *Done when:* a test order from your phone appears in the admin. *The order is saved in the database. The admin's order page shows it, and new orders appear there within a minute.*
 
 **Phase 3: Staff can run orders** (built on this computer: packing, shipping, tracking, cancel, returns, refunds, courier cash and emails)
@@ -162,7 +162,7 @@ Sales, GST and invoices, royalties, print runs, trade orders, submissions, analy
 *Done when:* the reports match a set of test orders added up by hand.
 
 **Phase 6: Launch**
-Load the real books and stock, remove every sample, security review, practise restoring a backup, live Razorpay keys, one real order and refund, then allow search engines.
+Load the real books and stock, remove every sample, security review, practise restoring a backup, live Cashfree keys, one real order and refund, then allow search engines.
 
 The shop can launch after phases 0 to 4 with invoices added. The rest of phase 5 can follow while it is selling.
 
@@ -177,7 +177,7 @@ The shop can launch after phases 0 to 4 with invoices added. The rest of phase 5
 ## 9. What we need from you or the client
 
 **Start now, because other companies must approve them**
-- Razorpay account: business PAN, bank account, and finished refund, privacy, terms and contact pages
+- Cashfree account: business PAN, bank account, and finished refund, privacy, terms and contact pages
 - DLT registration for SMS: business details, sender name, message wording
 - A domain name, needed for email as well as the site
 
@@ -208,5 +208,5 @@ The shop can launch after phases 0 to 4 with invoices added. The rest of phase 5
 
 - **Vercel:** you are already on Pro. File storage is billed by use.
 - **Neon:** the free plan (1 GB) is enough for building. Move to a paid plan for launch.
-- **Razorpay:** listed at 2% plus GST per payment, with no yearly fee.
+- **Cashfree:** a fee on each payment. Confirm the current rate when the account is opened.
 - **SMS, email, courier:** by use. Get quotes, since I could not confirm current SMS prices.

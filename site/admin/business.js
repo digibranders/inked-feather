@@ -381,10 +381,11 @@
   /* The first digit of a pincode decides which warehouse serves it. Written as "1, 2" or "12". */
   const parseZones = (text) => [...new Set(String(text || '').match(/[1-9]/g) || [])];
 
-  function settingsErrors({ shippingFee, freeFrom, tds, gstin, zones }) {
+  function settingsErrors({ shippingFee, freeFrom, codLimit, tds, gstin, zones }) {
     const errors = [];
     if (shippingFee !== undefined && (!Number.isInteger(shippingFee) || shippingFee < 0)) errors.push('Delivery fee is a whole number of rupees, or 0');
     if (freeFrom !== undefined && (!Number.isInteger(freeFrom) || freeFrom < 0)) errors.push('Free delivery level is a whole number of rupees');
+    if (codLimit !== undefined && (!Number.isInteger(codLimit) || codLimit < 0)) errors.push('Cash on delivery limit is a whole number of rupees, or 0 for none');
     if (zones) {
       const owner = new Map();
       Object.entries(zones).forEach(([id, digits]) => {

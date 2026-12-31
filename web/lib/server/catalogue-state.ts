@@ -2,6 +2,7 @@
 import { asc, desc, eq } from 'drizzle-orm';
 import { database, type Database } from '../../db/client.ts';
 import { activity, authors, books, editions, files, offers, orders, roles, settings, staff, stock, warehouses } from '../../db/schema.ts';
+import { COD_LIMIT_PAISE } from './customer-pricing.ts';
 import { adminNotices, adminOrders, type AdminNotice, type AdminOrder } from './admin-orders.ts';
 import { adminCustomers, adminMessages, adminNewsletter, type AdminCustomer, type AdminMessage, type AdminSubscriber } from './admin-readers.ts';
 import { adminPrintRuns, type AdminPrintRun } from './print-runs.ts';
@@ -33,7 +34,7 @@ interface OfferRecord {
 }
 export interface SiteState {
   books: BookRecord[]; authors: AuthorRecord[]; warehouses: WarehouseRecord[]; offers: OfferRecord[];
-  settings: { shippingFee: number; freeFrom: number };
+  settings: { shippingFee: number; freeFrom: number; codLimit: number };
   home: Record<string, unknown>; pages: Record<string, unknown>;
 }
 
@@ -65,7 +66,7 @@ async function fullState(db: Reader): Promise<SiteState & { business: Record<str
   const ebooks = new Map(rows.ebookRows.filter((f) => f.bookId).map((f) => [f.bookId, f]));
   const values = new Map(rows.settingRows.map((s) => [s.key, s.value as Record<string, unknown>]));
   const uses = Map.groupBy(rows.offerUses.filter((o) => o.code && !['cancelled', 'pending_payment'].includes(o.status)), (o) => o.code);
-  const delivery = values.get('delivery') as { feePaise: number; freeFromPaise: number } | undefined;
+  const delivery = values.get('delivery') as { feePaise: number; freeFromPaise: number; codLimitPaise?: number } | undefined;
 
   return {
     books: rows.bookRows.filter((b) => b.state !== 'archived').map((b) => {
@@ -95,7 +96,7 @@ async function fullState(db: Reader): Promise<SiteState & { business: Record<str
       id: o.code, code: o.code, kind: o.kind, rate: (o.percent ?? 0) / 100, amount: rupees(o.amountPaise ?? 0), minOrder: rupees(o.minOrderPaise), subject: o.genre ?? '',
       firstOrder: o.firstOrderOnly, active: o.active, endsOn: o.endsAt ? indiaDay(o.endsAt) : '', promote: o.promote, used: uses.get(o.code)?.length ?? 0,
     })),
-    settings: { shippingFee: rupees(delivery?.feePaise ?? 0), freeFrom: rupees(delivery?.freeFromPaise ?? 0) },
+    settings: { shippingFee: rupees(delivery?.feePaise ?? 0), freeFrom: rupees(delivery?.freeFromPaise ?? 0), codLimit: rupees(delivery?.codLimitPaise ?? COD_LIMIT_PAISE) },
     home: values.get('home') ?? {},
     pages: Object.fromEntries([...values].filter(([key]) => key.startsWith('page:')).map(([key, value]) => [key.slice(5), value])),
     business: values.get('business') ?? {},

@@ -31,7 +31,7 @@ export interface SoldLine {
 export async function soldCopies(db: Reader, dates?: { from: Date; until: Date }): Promise<SoldLine[]> {
   const within = (column: typeof orders.createdAt | typeof tradeOrders.dispatchedAt): SQL | undefined => (dates ? and(gte(column, dates.from), lt(column, dates.until)) : undefined);
   const rows = await db.select({ order: { id: orders.id, status: orders.status, address: orders.address, createdAt: orders.createdAt }, line: orderLines, back: returns.status })
-    .from(orderLines).innerJoin(orders, eq(orders.id, orderLines.orderId)).leftJoin(returns, and(eq(returns.orderLineId, orderLines.id), inArray(returns.status, ['received', 'refunded'])))
+    .from(orderLines).innerJoin(orders, eq(orders.id, orderLines.orderId)).leftJoin(returns, and(eq(returns.orderLineId, orderLines.id), inArray(returns.status, ['received', 'refunded']), eq(returns.resolution, 'refund')))
     .where(and(inArray(orders.status, ['confirmed', 'paid', 'packed', 'shipped', 'delivered']), within(orders.createdAt))).orderBy(asc(orderLines.id));
   const delivered = new Map((await db.select({ orderId: orderEvents.orderId, at: orderEvents.createdAt }).from(orderEvents).innerJoin(orders, eq(orders.id, orderEvents.orderId))
     .where(and(eq(orderEvents.status, 'delivered'), within(orders.createdAt)))).map((e) => [e.orderId, e.at]));

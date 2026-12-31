@@ -21,8 +21,7 @@
   function findBooks(query) {
     const q = lower(query);
     if (!q && !isFiltered()) return D.BOOKS.filter((b) => b.year === 2026).slice(0, 5);
-    return D.BOOKS.filter((b) => (!q || `${b.title} ${b.author} ${b.genre}`.toLowerCase().includes(q))
-      && (!filt.genres.size || filt.genres.has(b.genre))
+    return D.search(D.BOOKS, q, (b) => `${b.title} ${b.author} ${b.genre}`).filter((b) => (!filt.genres.size || filt.genres.has(b.genre))
       && (!filt.formats.size || [...filt.formats].some((format) => b.prices[format]))
       && (!filt.authors.size || filt.authors.has(b.author))
       && (!filt.free || root.IFReader.has(b.id)));
@@ -30,7 +29,7 @@
 
   function findAuthors(query) {
     const q = lower(query);
-    const matches = D.AUTHORS.filter((a) => !q || `${a.name} ${a.writes}`.toLowerCase().includes(q));
+    const matches = D.search(D.AUTHORS, q, (a) => `${a.name} ${a.writes}`);
     return !q && !filt.authors.size ? matches.slice(0, 6) : matches;
   }
 

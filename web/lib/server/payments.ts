@@ -1,11 +1,12 @@
-/* Online payments. A gateway is a small set of functions, shaped like Razorpay's own, so a real one can take the place of the
-   test one below without changing anything else. No outside service is called. */
+/* Online payments. A gateway is a small set of functions. Cashfree (cashfree.ts) is the real one; the test one below is for
+   this computer only. */
 import { createHmac } from 'node:crypto';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { database } from '../../db/client.ts';
 import { gatewayEvents, orders, payments, refunds, returns } from '../../db/schema.ts';
 import type { Tx, Visitor } from './customer-auth.ts';
+import { cashfreeGateway, cashfreeKeys, type CashfreeMode } from './cashfree.ts';
 import { queueNotice } from './customer-notices.ts';
 import { alertAboutOrder } from './staff-alerts.ts';
 import { rupees } from './customer-pricing.ts';
@@ -24,15 +25,28 @@ export interface GatewayEvent {
   amountPaise: number;
   failure: string;
 }
+export interface NewGatewayOrder {
+  orderId: string;
+  amountPaise: number;
+  method: 'UPI' | 'Card' | 'COD';
+  buyer: { name: string; email: string; phone: string };
+  /* When the copies held for this order are let go. */
+  expiresAt: Date | null;
+}
+/* "unproven" means the browser's claim was not signed; "unpaid" means the gateway has taken no money. */
+export type Confirmation = { status: 'paid'; gatewayPaymentId: string } | { status: 'pending' | 'unpaid' | 'unproven' };
 export interface Gateway {
-  name: 'test' | 'razorpay';
-  createOrder: (order: { orderId: string; amountPaise: number }) => Promise<{ gatewayOrderId: string }>;
-  /* Whether the three values the customer's browser brings back were really made by the gateway. */
-  proofIsReal: (proof: { gatewayOrderId: string; gatewayPaymentId: string; signature: string }) => boolean;
+  name: 'test' | 'cashfree';
+  mode?: CashfreeMode;
+  /* The session opens the gateway's own payment window. */
+  createOrder: (order: NewGatewayOrder) => Promise<{ gatewayOrderId: string; sessionId?: string }>;
+  resume: (gatewayOrderId: string) => Promise<{ sessionId?: string }>;
+  /* Whether the order has really been paid, whatever the customer's browser says. */
+  confirm: (check: { gatewayOrderId: string; amountPaise: number; gatewayPaymentId: string; signature: string }) => Promise<Confirmation>;
   /* A message sent straight to our server. Null when its signature is wrong. */
-  readEvent: (body: string, signature: string) => GatewayEvent | null;
+  readEvent: (body: string, signature: string, timestamp: string) => GatewayEvent | null;
   /* The key makes asking twice for the same refund send it once. */
-  refund: (refund: { gatewayPaymentId: string; amountPaise: number; key: string }) => Promise<{ gatewayRefundId: string }>;
+  refund: (refund: { gatewayOrderId: string; gatewayPaymentId: string; amountPaise: number; key: string }) => Promise<{ gatewayRefundId: string }>;
 }
 
 /* ---- the test gateway: for this computer only. It takes no money ---- */
@@ -45,7 +59,8 @@ const TestEvent = z.object({
 const testGateway: Gateway = {
   name: 'test',
   createOrder: async () => ({ gatewayOrderId: `test_order_${crypto.randomUUID().replaceAll('-', '')}` }),
-  proofIsReal: ({ gatewayOrderId, gatewayPaymentId, signature }) => sameHash(signed(`${gatewayOrderId}|${gatewayPaymentId}`), signature),
+  resume: async () => ({}),
+  confirm: async ({ gatewayOrderId, gatewayPaymentId, signature }) => (gatewayPaymentId && sameHash(signed(`${gatewayOrderId}|${gatewayPaymentId}`), signature) ? { status: 'paid', gatewayPaymentId } : { status: 'unproven' }),
   readEvent: (body, signature) => {
     if (!sameHash(signed(body), signature)) return null;
     const event = TestEvent.parse(JSON.parse(body));
@@ -54,8 +69,13 @@ const testGateway: Gateway = {
   refund: async ({ key }) => ({ gatewayRefundId: `test_refund_${key}` }),
 };
 
-/* Razorpay goes here once there is an account and its keys. Until then a live server takes cash on delivery only. */
-export const gateway = (): Gateway | null => (localMail() ? testGateway : null);
+/* Cashfree when its keys are set, otherwise the test gateway on this computer. A live server with no keys takes cash on
+   delivery only, and the live shop never runs on test keys, which would hand out books for money that does not exist. */
+export function gateway(): Gateway | null {
+  const keys = cashfreeKeys();
+  if (!keys) return localMail() ? testGateway : null;
+  return process.env.VERCEL_ENV === 'production' && keys.mode !== 'production' ? null : cashfreeGateway(keys);
+}
 export const onlinePayments = (): boolean => gateway() !== null;
 
 export function needGateway(): Gateway {
@@ -65,26 +85,55 @@ export function needGateway(): Gateway {
 }
 
 /* ---- starting and trying again ---- */
-export interface PaymentStart { gateway: Gateway['name']; gatewayOrderId: string; amount: number; method: 'UPI' | 'Card' | 'COD' }
+export interface PaymentStart { gateway: Gateway['name']; gatewayOrderId: string; amount: number; method: 'UPI' | 'Card' | 'COD'; sessionId?: string; mode?: CashfreeMode }
 
 /* The same payment is used however often it is tried, so an order can never be paid for twice. */
 export async function startPayment(visitor: Visitor, orderId: string): Promise<PaymentStart> {
   const own = await ownOrder(database(), visitor, orderId);
-  const { name, createOrder } = needGateway();
+  const { name, mode, createOrder, resume } = needGateway();
   const fresh = await getOrder(visitor, orderId);
   if (!fresh.can.pay) throw new ApiError('not_payable', fresh.status === 'cancelled' ? 'This order was cancelled, so it cannot be paid for. Please order again.' : 'This order has already been paid for.', 409);
-  const start = (gatewayOrderId: string): PaymentStart => ({ gateway: name, gatewayOrderId, amount: rupees(own.totalPaise), method: own.method });
+  const start = (gatewayOrderId: string, sessionId?: string): PaymentStart => ({ gateway: name, gatewayOrderId, amount: rupees(own.totalPaise), method: own.method, ...(sessionId ? { sessionId, mode } : {}) });
   const find = async (db: Tx | ReturnType<typeof database>): Promise<string | null> => (await db.select({ id: payments.gatewayOrderId }).from(payments).where(eq(payments.orderId, orderId)).orderBy(desc(payments.createdAt)).limit(1))[0]?.id ?? null;
   const already = await find(database());
-  if (already) return start(already);
-  const { gatewayOrderId } = await createOrder({ orderId, amountPaise: own.totalPaise });
+  if (already) return start(already, (await resume(already)).sessionId);
+  const buyer = { name: own.name, email: own.email, phone: own.phone };
+  const { gatewayOrderId, sessionId } = await createOrder({ orderId, amountPaise: own.totalPaise, method: own.method, buyer, expiresAt: own.holdUntil });
   return database().transaction(async (tx) => {
     await lockOrder(tx, orderId);
     const raced = await find(tx);
-    if (raced) return start(raced);
+    if (raced) return start(raced, sessionId);
     await tx.insert(payments).values({ orderId, gatewayOrderId, status: 'created', amountPaise: own.totalPaise });
-    return start(gatewayOrderId);
+    return start(gatewayOrderId, sessionId);
   });
+}
+
+/* ---- before an unpaid order is let go ---- */
+
+/* Copies are never held longer than this, whatever the gateway says. Money that arrives later is owed back. */
+const LONGEST_HOLD_MS = 24 * 60 * 60 * 1000;
+
+/* Money can arrive without us hearing: the customer closed the page and the gateway's message was lost. So the gateway is
+   asked first. "asked" tells the caller a request was made, because a customer may be waiting on it. */
+export async function settleExpired(orderId: string, mayAsk: boolean): Promise<{ verdict: 'release' | 'keep' | 'paid'; asked: boolean }> {
+  const [found] = await database().select({ payment: payments, orderedAt: orders.createdAt }).from(payments)
+    .innerJoin(orders, eq(orders.id, payments.orderId)).where(eq(payments.orderId, orderId)).orderBy(desc(payments.createdAt)).limit(1);
+  const ask = gateway();
+  const gatewayOrderId = found?.payment.gatewayOrderId;
+  if (!found || !gatewayOrderId || !ask) return { verdict: 'release', asked: false };
+  if (!mayAsk) return { verdict: 'keep', asked: false };
+  const tooOld = Date.now() - found.orderedAt.getTime() > LONGEST_HOLD_MS;
+  try {
+    const result = await ask.confirm({ gatewayOrderId, amountPaise: found.payment.amountPaise, gatewayPaymentId: '', signature: '' });
+    if (result.status === 'paid') {
+      await database().transaction((tx) => paymentWentThrough(tx, gatewayOrderId, result.gatewayPaymentId));
+      return { verdict: 'paid', asked: true };
+    }
+    return { verdict: result.status === 'pending' && !tooOld ? 'keep' : 'release', asked: true };
+  } catch (error) {
+    console.error(`Could not ask the gateway about order ${orderId}:`, error);
+    return { verdict: tooOld ? 'release' : 'keep', asked: true };
+  }
 }
 
 /* ---- what happened to a payment ---- */
@@ -121,25 +170,33 @@ async function paymentFailed(tx: Tx, gatewayOrderId: string, failure: string): P
   await tellPaymentWaiting(tx, found.order);
 }
 
-const Proof = z.object({ orderId: z.string(), gatewayPaymentId: z.string().min(1).max(200), signature: z.string().min(1).max(200) });
+const Proof = z.object({ orderId: z.string(), gatewayPaymentId: z.string().max(200).catch(''), signature: z.string().max(200).catch('') });
 
-/* The browser says it has paid. It is believed only with the gateway's signature for this very order. */
+/* The browser says it has paid. It is believed only if the gateway agrees about this very order. */
 export async function verifyPayment(visitor: Visitor, input: unknown): Promise<CustomerOrder> {
+  const refused = (): ApiError => new ApiError('bad_signature', 'We could not confirm that payment.');
   const parsed = Proof.safeParse(input);
-  if (!parsed.success) throw new ApiError('bad_signature', 'We could not confirm that payment.');
+  if (!parsed.success) throw refused();
   const { orderId, gatewayPaymentId, signature } = parsed.data;
   await ownOrder(database(), visitor, orderId);
-  const [payment] = await database().select({ gatewayOrderId: payments.gatewayOrderId }).from(payments).where(eq(payments.orderId, orderId)).orderBy(desc(payments.createdAt)).limit(1);
+  const [payment] = await database().select().from(payments).where(eq(payments.orderId, orderId)).orderBy(desc(payments.createdAt)).limit(1);
   const gatewayOrderId = payment?.gatewayOrderId;
-  if (!gatewayOrderId || !needGateway().proofIsReal({ gatewayOrderId, gatewayPaymentId, signature })) throw new ApiError('bad_signature', 'We could not confirm that payment.');
-  await database().transaction((tx) => paymentWentThrough(tx, gatewayOrderId, gatewayPaymentId));
+  if (!gatewayOrderId) throw refused();
+  const result = await needGateway().confirm({ gatewayOrderId, amountPaise: payment.amountPaise, gatewayPaymentId, signature });
+  if (result.status !== 'paid') {
+    if (result.status === 'unproven') throw refused();
+    if (result.status === 'pending') throw new ApiError('payment_pending', 'Your bank has not confirmed the payment yet. We will email you when it does, so please do not pay again.', 409);
+    throw new ApiError('payment_failed', 'The payment was not completed. If money left your account, it will show on your order shortly.', 402);
+  }
+  const paidWith = result.gatewayPaymentId;
+  await database().transaction((tx) => paymentWentThrough(tx, gatewayOrderId, paidWith));
   return getOrder(visitor, orderId);
 }
 
 /* The gateway tells our server directly, perhaps more than once. The message is noted in the same step as what it changes,
    so a repeat does nothing and a failure half way is tried again. */
-export async function handleGatewayEvent(body: string, signature: string): Promise<{ handled: boolean }> {
-  const event = needGateway().readEvent(body, signature);
+export async function handleGatewayEvent(body: string, signature: string, timestamp = ''): Promise<{ handled: boolean }> {
+  const event = needGateway().readEvent(body, signature, timestamp);
   if (!event) throw new ApiError('bad_signature', 'The signature is wrong.', 401);
   return database().transaction(async (tx) => {
     const noted = await tx.insert(gatewayEvents).values({ id: event.id, type: event.name, body: JSON.parse(body) as unknown, handledAt: new Date() }).onConflictDoNothing().returning({ id: gatewayEvents.id });
@@ -187,7 +244,7 @@ export async function payRefund(refundId: string, staffId: string | null = null,
   let gatewayRefundId: string | null = null;
   if (payment.gatewayPaymentId) {
     try {
-      ({ gatewayRefundId } = await needGateway().refund({ gatewayPaymentId: payment.gatewayPaymentId, amountPaise: refund.amountPaise, key: refund.id }));
+      ({ gatewayRefundId } = await needGateway().refund({ gatewayOrderId: payment.gatewayOrderId ?? '', gatewayPaymentId: payment.gatewayPaymentId, amountPaise: refund.amountPaise, key: refund.id }));
     } catch (error) {
       await database().update(refunds).set({ status: 'failed' }).where(and(eq(refunds.id, refundId), eq(refunds.status, 'sent')));
       throw error;

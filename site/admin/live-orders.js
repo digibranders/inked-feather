@@ -16,7 +16,8 @@
     async function change(o, path, body, message) {
       try { await P.send('POST', path, { body }); } finally {
         render();
-        app.drawers.order(o.id);
+        /* Answered from the overview, there is no panel to redraw. */
+        if (document.getElementById('drawer').open) app.drawers.order(o.id);
       }
       toast(message);
     }
@@ -29,6 +30,13 @@
         ${textField('Tracking link, if the courier gives one', `link-${id}`, '', 'type="url" inputmode="url" placeholder="https://"')}</div>`).join('')}
       ${error}<div><button type="submit" class="btn btn-primary">Mark shipped</button></div></form>`;
 
+    /* Booking spends money from the Shiprocket wallet, so it is a button staff press, never done on its own. */
+    const booking = (o) => {
+      const done = (o.bookings || []).filter((b) => b.tracking);
+      if (!o.canBook && !done.length) return '';
+      const rows = done.map((b) => `<div class="line-item"><span class="lead"><span class="cell-main">${esc(b.courier)}</span><span class="cell-sub num">${esc(b.tracking)}</span></span>${/^https:/.test(b.labelUrl) ? `<a class="btn" href="${esc(b.labelUrl)}" target="_blank" rel="noopener">Label</a>` : ''}</div>`).join('');
+      return `<div class="section"><h3>Shiprocket</h3>${rows}${o.canBook && allowed('orders.fulfil') ? `<div>${button('book-courier', done.length ? 'Check the booking' : 'Book courier', o, { tone: 'btn-primary', need: 'orders.fulfil' })}</div><p class="hint">This charges your Shiprocket wallet and asks the courier to collect. The order is marked shipped once they have it.</p>` : ''}</div>`;
+    };
     const parcels = (o) => `<div class="section"><h3>${o.shipments.length > 1 ? 'Parcels' : 'Parcel'}</h3>${o.shipments.map((p) => `<div class="line-item"><span class="lead"><span class="cell-main">${courierName(p.courier)}</span><span class="cell-sub num">${esc(p.tracking)}${o.shipments.length > 1 ? ` · from ${esc(cityOf(p.warehouseId))}` : ''}</span></span>
       ${p.url ? `<a class="link" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Track</a>` : ''}</div>`).join('')}</div>`;
 
@@ -46,7 +54,12 @@
           ${allowed('orders.fulfil') ? `<label class="check-line"><input type="checkbox" data-restock="${r.key}" ${/damaged/i.test(r.reason) ? '' : 'checked'}> Put ${r.qty > 1 ? 'the copies' : 'the copy'} back into ${esc(cityOf(line.warehouseId))} stock</label>` : '<p>The warehouse marks it received.</p>'}
           <div class="actions">${button('return-receive', 'Parcel received', o, { tone: 'btn-primary', key: r.key, need: 'orders.fulfil' })}${button('return-close', 'It never came', o, { key: r.key, need: 'orders.manage' })}</div></div>`;
       }
-      const ended = { received: 'Returned, refund due', refunded: 'Returned and refunded', rejected: 'Return rejected', closed: 'Return closed, no parcel came' }[r.status];
+      if (r.status === 'received' && r.resolution === 'replacement') {
+        return `<form class="section form" data-form="replacement" data-id="${o.id}" data-key="${r.key}" novalidate><h3>Returned, replacement to send</h3>${about}
+          ${allowed('orders.fulfil') ? `<div class="form-row">${textField('Courier', 'courier', '', 'maxlength="60" placeholder="Delhivery"')}${textField('Tracking number', 'tracking', '', 'maxlength="40"')}</div>${error}
+          <div class="actions">${button('return-refund', 'Refund instead', o, { key: r.key, need: 'orders.manage' })}<button type="submit" class="btn btn-primary">Send replacement</button></div>` : '<p>The warehouse sends it.</p>'}</form>`;
+      }
+      const ended = { replaced: 'Returned and replaced', received: 'Returned, refund due', refunded: 'Returned and refunded', rejected: 'Return rejected', closed: 'Return closed, no parcel came' }[r.status];
       return `<div class="section"><h3>${ended}</h3>${about}${r.rejected ? `<p class="said">You replied: ${esc(r.rejected)}</p>` : ''}</div>`;
     }
 
@@ -86,7 +99,7 @@
         ${reached >= 0 && o.warehouse ? `<div class="section"><div class="steps">${A.FLOW.map((step, i) => `<span class="step ${i <= reached ? 'done' : ''}">${i || o.payment !== 'Cash on delivery' ? step : 'confirmed'}</span>`).join('')}</div></div>` : ''}
         ${o.cancelled ? `<div class="section"><h3>Why it was cancelled</h3><p>${esc(o.cancelled.reason)}${o.cancelled.note ? `: ${esc(o.cancelled.note)}` : ''}</p></div>` : ''}
         ${o.returns.map((r) => returnCard(o, r)).join('')}${o.refunds.map((r) => refundCard(o, r)).join('')}
-        ${o.status === 'packed' && allowed('orders.fulfil') ? shipForm(o) : ''}${o.shipments.length ? parcels(o) : ''}
+        ${booking(o)}${o.status === 'packed' && allowed('orders.fulfil') && !(o.bookings || []).length ? shipForm(o) : ''}${o.shipments.length ? parcels(o) : ''}
         <div class="section"><h3>Items</h3>${o.lines.map((l) => `<div class="line-item">${thumb(l.bookId)}<span><span class="cell-main">${esc(l.title)}</span><span class="cell-sub">${D.FORMATS[l.format].label} · Qty ${l.qty}${o.warehouses.length > 1 && l.warehouseId ? ` · ${esc(cityOf(l.warehouseId))}` : ''}</span></span><span class="num">${money(l.unit * l.qty)}</span></div>`).join('')}
           <div class="totals num"><span>Subtotal</span><span>${money(o.subtotal)}</span>${o.discount ? `<span>Discount${o.coupon ? ` (${esc(o.coupon)})` : ''}</span><span>−${money(o.discount)}</span>` : ''}${o.warehouse ? `<span>Shipping</span><span>${o.shipping ? money(o.shipping) : 'Free'}</span>` : ''}<span class="grand">Total</span><span class="grand">${money(o.total)}</span></div></div>
         <div class="section"><h3>Customer</h3><dl class="kv"><dt>Name</dt><dd>${esc(o.customer)}</dd><dt>Phone</dt><dd class="num"><a class="link" href="tel:+91${esc(o.phone)}">${esc(o.phone)}</a></dd><dt>Email</dt><dd class="wrap"><a class="link" href="mailto:${esc(o.email)}">${esc(o.email)}</a></dd>
@@ -121,6 +134,10 @@
         await P.send('POST', `order-parcels/${o.id}`, { body: { parcels: body } });
         return `${o.id} is on its way`;
       },
+      async replacement(form) {
+        await P.send('POST', `return-replacements/${form.dataset.key}`, { body: { courier: field(form, 'courier'), tracking: field(form, 'tracking') } });
+        return 'Replacement marked as sent';
+      },
       async reject(form) {
         await P.send('POST', `return-decisions/${form.dataset.key}`, { body: { to: 'rejected', reason: field(form, 'reason') } });
         return 'Return rejected';
@@ -148,12 +165,18 @@
     /* ---- buttons ---- */
     const of = (el) => orderOf(el.dataset.id);
     Object.assign(app.actions, {
+      'book-courier': (el) => {
+        el.disabled = true;
+        /* A refusal is shown in Shiprocket's words, and the panel still shows what was saved. */
+        return change(of(el), `order-courier/${el.dataset.id}`, {}, 'Courier booked').catch((error) => toast(error.message));
+      },
       'order-next': (el) => {
         const to = of(el).status === 'shipped' ? 'delivered' : 'packed';
         return change(of(el), `order-steps/${el.dataset.id}`, { to }, `${el.dataset.id} marked ${to}`);
       },
       'order-refund': (el) => change(of(el), `refunds/${el.dataset.key}`, {}, 'Refund sent'),
       'return-approve': (el) => change(of(el), `return-decisions/${el.dataset.key}`, { to: 'approved' }, 'Return approved'),
+      'return-refund': (el) => change(of(el), `return-refunds/${el.dataset.key}`, {}, 'A refund is now due'),
       'return-close': (el) => change(of(el), `return-decisions/${el.dataset.key}`, { to: 'closed' }, 'Return closed'),
       'return-receive': (el) => {
         const restock = document.querySelector(`[data-restock="${el.dataset.key}"]`).checked;

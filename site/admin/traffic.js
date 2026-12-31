@@ -43,7 +43,7 @@
   const SHOWN = 7;
 
   root.IFTraffic = function install(app) {
-    const { ui, esc, day, icon, select, showDrawer, allowed, render, toast } = app;
+    const { D, ui, esc, day, icon, thumb, select, showDrawer, allowed, render, toast } = app;
     const T = root.IFAnalytics;
     const C = root.IFCalendar;
     Object.assign(ui, { analytics: { metric: 'visitors', period: '30', group: 'day', from: '', to: '', client: 'devices' } });
@@ -91,6 +91,29 @@
     }
     const list = (rows) => `<ul class="wa-rows">${rows.map((r) => `<li class="wa-row"><span class="wa-name" style="--share:${r.bar.toFixed(1)}%" title="${esc(r.name)}">${r.logo}${esc(r.label)}</span><b>${r.value}</b></li>`).join('')}</ul>`;
 
+    /* The full list behind "View all": pages by their names, with a book's cover, and a box to find one. */
+    function places(id, rows) {
+      const { column } = PANELS[id];
+      const items = rows.map((r) => {
+        const page = id === 'pages' ? root.IFFigures.describePage(r.name, (bookId) => D.bookById(bookId)) : null;
+        const name = page ? page.name : r.label;
+        const art = page && page.bookId ? `<span class="wa-art">${thumb(page.bookId)}</span>` : r.logo ? `<span class="wa-art is-logo">${r.logo}</span>` : '';
+        return `<li class="wa-place${art ? ' has-art' : ''}" data-find="${esc(`${name} ${r.name}`.toLowerCase())}">${art}
+          <span class="wa-what"><span>${esc(name)}</span>${page && name !== r.name ? `<small>${esc(r.name)}</small>` : ''}</span>
+          <b>${r.value}</b><i style="--share:${r.bar.toFixed(1)}%"></i></li>`;
+      }).join('');
+      return `<label class="field wa-find">${icon('search')}<span class="sr-only">Find a ${column.toLowerCase()}</span><input type="search" placeholder="Find a ${column.toLowerCase()}" autocomplete="off"></label>
+        <p class="wa-columns"><span>${column}</span><span>${counted() === 'views' ? 'Views' : 'Visitors'}</span></p>
+        <ul class="wa-places">${items}</ul><p class="hint wa-none" hidden>Nothing by that name.</p>`;
+    }
+    document.addEventListener('input', (event) => {
+      if (!event.target.matches('.wa-find input')) return;
+      const wanted = event.target.value.trim().toLowerCase();
+      const panel = event.target.closest('.drawer-body');
+      panel.querySelectorAll('.wa-place').forEach((row) => { row.hidden = !row.dataset.find.includes(wanted); });
+      panel.querySelector('.wa-none').hidden = Boolean(panel.querySelector('.wa-place:not([hidden])'));
+    });
+
     function panelHtml(id, s, { choices = null } = {}) {
       const panel = PANELS[id];
       const rows = entries(panel, s);
@@ -113,32 +136,19 @@
 
     function areaChart({ series, group }) {
       const id = ui.analytics.metric;
-      const label = METRICS.find(([m]) => m === id)[1];
-      const max = Math.max(...series.map((d) => d[id]), 1);
-      const step = 10 ** (String(Math.round(max)).length - 1);
-      /* An even top, so the halfway label is a whole number. */
-      const top = id === 'bounceRate' ? 100 : Math.ceil(max / (step * 2)) * step * 2;
-      const W = 720; const H = 230; const left = 36; const right = 14; const bottom = 22;
-      const count = series.length;
-      const gap = (W - left - right) / Math.max(count - 1, 1);
-      const x = (i) => (count === 1 ? (W + left - right) / 2 : left + i * gap);
-      const y = (v) => (H - bottom) - (v / top) * (H - bottom - 10);
-      const line = (from, to) => series.slice(from, to).map((d, i) => `${i ? 'L' : 'M'}${x(from + i).toFixed(1)} ${y(d[id]).toFixed(1)}`).join('');
-      const last = count - 1;
-      const grid = [0, 0.5, 1].map((f) => `<line class="grid-line" x1="${left}" x2="${W}" y1="${y(top * f)}" y2="${y(top * f)}"/>
-        <text class="axis" x="${left - 8}" y="${y(top * f) + 4}" text-anchor="end">${figure(Math.round(top * f))}</text>`).join('');
-      const said = (d) => (id === 'bounceRate' ? `${d[id]}% bounce rate` : `${d[id].toLocaleString('en-IN')} ${label.toLowerCase()}`);
+      const percent = id === 'bounceRate';
       const named = (d) => (group === 'week' ? `Week from ${pointText(d.date, group)}` : pointText(d.date, group));
-      const hits = series.map((d, i) => `<g data-chart="${named(d)}|${said(d)}"><rect class="hit" x="${x(i) - gap / 2}" y="0" width="${gap}" height="${H - bottom}"/><circle class="point ${count < 8 ? 'is-shown' : ''}" cx="${x(i)}" cy="${y(d[id])}" r="3"/></g>`).join('');
-      const every = Math.ceil(count / 6);
-      const dates = series.map((d, i) => (i % every === 0 ? `<text class="axis" x="${x(i)}" y="${H - 4}" text-anchor="${i || count === 1 ? 'middle' : 'start'}">${pointText(d.date, group)}</text>` : '')).join('');
-      /* A period that reaches today is not over yet, so the line into its last point is dashed. */
-      const open = range().to.toDateString() === new Date().toDateString();
-      const solid = open ? last : count;
-      const paths = count < 2 ? '' : `<path class="area" d="${line(0, count)}L${x(last)} ${H - bottom}L${x(0)} ${H - bottom}Z"/>
-        <path class="line" d="${line(0, solid)}"/>${open ? `<path class="line is-partial" d="${line(last - 1, count)}"/>` : ''}`;
-      return `<div class="chart"><p class="chart-read num" id="chart-read" data-idle="Point at the chart to read it">Point at the chart to read it</p>
-        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label} for each ${group}">${grid}${paths}${dates}${hits}</svg></div>`;
+      const written = (v) => (percent ? `${v}%` : v.toLocaleString('en-IN'));
+      return root.IFChart.place('traffic', {
+        series: series.map((d) => ({ value: d[id], label: named(d), short: pointText(d.date, group) })),
+        /* A period that reaches today is not over yet, so the line into its last point is dashed. */
+        open: range().to.toDateString() === new Date().toDateString(),
+        max: percent ? 100 : undefined,
+        height: 250,
+        name: METRICS.find(([m]) => m === id)[1],
+        format: written,
+        axis: percent ? written : figure,
+      });
     }
 
     /* The calendar is redrawn on its own, so choosing a day does not rebuild the page. */
@@ -310,13 +320,22 @@
       paint();
       load();
     }
+    /* Choosing something here redraws the whole page. For a moment it is shorter than it was, and the
+       browser would pull the view up to fit, so its height is held until it is drawn again. */
+    document.addEventListener('click', (event) => {
+      if (!event.target.closest('#main [data-action^="traffic-"]')) return;
+      const main = document.getElementById('main');
+      main.style.minHeight = `${main.offsetHeight}px`;
+      root.setTimeout(() => { main.style.minHeight = ''; }, 400);
+    }, true);
+
     app.forms['signin-analytics'] = (form) => { signIn(form); };
 
     app.drawers.traffic = (id) => {
       const panel = PANELS[id];
       const s = summary();
       if (!panel || !s || !allowed('sales.view')) return;
-      showDrawer(esc(panel.title), `<p class="hint">${periodText()} · ${counted() === 'views' ? 'page views' : 'visitors'}</p>${list(entries(panel, s))}`,
+      showDrawer(esc(panel.title), `<p class="hint">${periodText()}</p>${places(id, entries(panel, s))}`,
         `<button type="button" class="btn" data-action="traffic-export" data-value="${id}">${icon('download')}Export CSV</button>`);
     };
     const csvCell = (value) => {

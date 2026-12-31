@@ -3123,3 +3123,6 @@ html body { background: var(--paper); color: var(--text); }
 @media (max-width: 719px) {
   .push-row { grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; padding: 14px; }
 }
+.profile-delete { margin: 16px 0 0; text-align: center; color: var(--muted); font-size: var(--fs-sm); }
+.cart-remind { display: flex; align-items: center; gap: 10px; margin-top: 16px; min-height: 44px; font-size: var(--fs-sm); color: var(--muted); cursor: pointer; }
+.cart-remind input { flex: none; width: 18px; height: 18px; accent-color: var(--ink); }

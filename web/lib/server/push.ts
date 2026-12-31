@@ -54,7 +54,8 @@ const SAY: Partial<Record<Notice, (order: Order, courier: string) => [title: str
   order_cancelled: () => ['Your order was cancelled', 'Tap to see why.'],
   return_approved: () => ['Your return is approved', 'The courier will collect it from your address.'],
   return_rejected: () => ['We could not accept your return', 'Tap to see why.'],
-  return_received: () => ['We have your returned book', 'Your refund is next.'],
+  return_received: () => ['We have your returned book', 'We will tell you what happens next.'],
+  return_replaced: () => ['Your replacement is on its way', 'A new copy has been sent.'],
   return_closed: () => ['Your return is closed', 'The book did not reach us.'],
   refunded: () => ['Your refund is on its way', 'Banks usually take 5 to 7 working days to show it.'],
 };

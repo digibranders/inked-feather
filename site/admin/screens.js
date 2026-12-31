@@ -363,8 +363,8 @@
       const s = biz.settings;
       return `${head('Settings', 'Delivery, warehouses, invoices and royalties')}
         <form class="panel form settings" data-form="settings" novalidate>
-          <div class="section"><h3>Delivery</h3><div class="form-row">${textField('Delivery fee, ₹', 'shippingFee', D.SHIPPING_FEE, 'inputmode="numeric"')}${textField('Free delivery from, ₹', 'freeFrom', D.FREE_SHIPPING_FROM, 'inputmode="numeric"')}</div>
-            <p class="hint">Charged on printed books only. The store uses these straight away.</p></div>
+          <div class="section"><h3>Delivery</h3><div class="form-row">${textField('Delivery fee, ₹', 'shippingFee', D.SHIPPING_FEE, 'inputmode="numeric"')}${textField('Free delivery from, ₹', 'freeFrom', D.FREE_SHIPPING_FROM, 'inputmode="numeric"')}${textField('Cash on delivery up to, ₹', 'codLimit', D.COD_LIMIT, 'inputmode="numeric"')}</div>
+            <p class="hint">Delivery is charged on printed books only. For cash on delivery, 0 means no limit. The store uses these straight away.</p></div>
           <div class="section"><h3>Warehouses</h3>
             ${D.WAREHOUSES.map((w) => `<div class="form-row warehouse-row"><div class="warehouse-name"><strong>${esc(w.city)}</strong><span class="cell-sub">${esc(w.id.toUpperCase())}</span></div>
               ${textField('Serves pincodes starting with', `zones-${w.id}`, w.zones.join(', '), 'placeholder="1, 2, 3"')}${textField('Courier cut-off', `cut-${w.id}`, w.cutoff, 'maxlength="10"')}</div>`).join('')}
@@ -395,7 +395,7 @@
     };
     app.forms.settings = async (form) => {
       const zones = Object.fromEntries(D.WAREHOUSES.map((w) => [w.id, B.parseZones(value(form, `zones-${w.id}`))]));
-      const next = { shippingFee: count(form, 'shippingFee'), freeFrom: count(form, 'freeFrom'), tds: Number(value(form, 'tds') || NaN), gstin: value(form, 'gstin').toUpperCase(), address: value(form, 'address'), zones };
+      const next = { shippingFee: count(form, 'shippingFee'), freeFrom: count(form, 'freeFrom'), codLimit: count(form, 'codLimit'), tds: Number(value(form, 'tds') || NaN), gstin: value(form, 'gstin').toUpperCase(), address: value(form, 'address'), zones };
       if (P.online) next.alerts = value(form, 'alerts').split(/[\s,;]+/).filter(Boolean);
       const errors = B.settingsErrors(next);
       const cutoff = Object.fromEntries(D.WAREHOUSES.map((w) => [w.id, value(form, `cut-${w.id}`)]));

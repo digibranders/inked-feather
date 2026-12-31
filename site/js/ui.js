@@ -29,9 +29,19 @@
   };
   const basket = loadBasket();
 
+  /* Books this device has looked at, newest first. */
+  const loadRecent = () => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('if-recent') || '[]');
+      return Array.isArray(raw) ? raw.filter((id) => D.bookById(id)) : [];
+    } catch { return []; }
+  };
+
   const state = {
     cart: basket.cart, // { bookId, format, qty, selected? }; selected is false when the book is unticked
     favourites: loadFavs(),
+    recent: loadRecent(),
+    reminders: false,
     pincode: basket.pincode,
     coupon: basket.coupon,
     session: { phone: '', email: '' },
@@ -179,6 +189,12 @@
 
   function persist() {
     try { localStorage.setItem('if-basket', JSON.stringify({ cart: state.cart, coupon: state.coupon, pincode: state.pincode })); } catch { /* storage is full or blocked */ }
+    root.IFOnCartSaved?.();
+  }
+
+  function viewed(id) {
+    state.recent = D.remember(state.recent, id);
+    try { localStorage.setItem('if-recent', JSON.stringify(state.recent)); } catch { /* storage is full or blocked */ }
   }
 
   /* The books that are ticked in the cart: only these are priced, checked out and removed after an order. */
@@ -206,5 +222,5 @@
   };
   const shopMark = (shop) => (SHOP_MARKS[shop] ? `<svg class="shop-mark" viewBox="${SHOP_MARKS[shop][0]}" aria-hidden="true" focusable="false"><path fill="currentColor" d="${SHOP_MARKS[shop][1]}"/></svg>` : '');
 
-  root.IFUI = { shopMark, persist, chosen, state, esc, face, money, dayText, icon, editGlyph, cover, volume, bookCard, rating, openSheet, closeSheet, toast, genreIcon };
+  root.IFUI = { shopMark, persist, viewed, chosen, state, esc, face, money, dayText, icon, editGlyph, cover, volume, bookCard, rating, openSheet, closeSheet, toast, genreIcon };
 })(window);

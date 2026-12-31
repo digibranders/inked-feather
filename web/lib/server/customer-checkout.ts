@@ -7,13 +7,14 @@ import type { Tx, Visitor } from './customer-auth.ts';
 import { readAddress, readPerson, refuse, type Address, type Person } from './customer-details.ts';
 import { queueNotice } from './customer-notices.ts';
 import { alertAboutOrder } from './staff-alerts.ts';
-import { buyerFrom, money, openWarehouses, priceBasket, promisedDay, readLines, routeCopies, rupees, shelvesFor, type Format, type Priced } from './customer-pricing.ts';
+import { buyerFrom, money, openWarehouses, priceBasket, promisedDay, readLines, routeCopies, rupees, shelvesFor, type Format, type Priced, deliveryRates } from './customer-pricing.ts';
 import { lockShelves, moveCopies } from './customer-stock.ts';
 import { ApiError } from './errors.ts';
 import { issueInvoice } from './invoice-make.ts';
 import { ownedAlready } from './library.ts';
 import { accessHashFor, addEvent, cancelLocked, lockOrder, ownOrder, releaseExpired, type OrderStatus } from './orders.ts';
 import { needGateway, startPayment, type PaymentStart } from './payments.ts';
+import { courierReaches } from './courier.ts';
 import { PINCODE_PROBLEM, placeOf } from './pincodes.ts';
 
 export const HOLD_MINUTES = 30;
@@ -67,6 +68,12 @@ export async function placeOrder(visitor: Visitor, input: unknown): Promise<Plac
   refuse({ ...fields, ...place?.fields, ...(method ? {} : { payment: 'Choose a payment method.' }) });
   if (!method) throw new Error('A method was checked above');
   if (method !== 'COD') needGateway();
+  const pincode = place?.address?.pincode ?? '';
+  const copies = lines.reduce((sum, l) => sum + (l.format === 'ebook' ? 0 : l.qty), 0);
+  if (copies && !(await courierReaches(pincode, copies, method === 'COD'))) {
+    const why = method === 'COD' ? 'No courier takes cash on delivery to this pincode. Try paying online.' : 'No courier delivers to this pincode.';
+    refuse({ pincode: why });
+  }
 
   await releaseExpired();
   /* A key belongs to the session that made it, so it says nothing about anyone else's order. */
@@ -113,6 +120,10 @@ async function makeOrder(tx: Tx, o: NewOrder): Promise<{ id: string; status: Ord
   if (short) throw new ApiError('out_of_stock', `${short.title} does not have enough stock. Lower its quantity.`, 409, undefined, { bookId: short.bookId, format: short.format });
   if (priced.coupon.status === 'invalid') throw new ApiError('offer_refused', await offerMessage(tx, o.visitor, code, priced), 409, undefined, { coupon: priced.coupon.message });
   if (o.shownTotal !== undefined && Math.round(o.shownTotal * 100) !== priced.totalPaise) throw new ApiError('price_changed', `The total is now ${money(priced.totalPaise)}. Please check it and order again.`, 409);
+  if (o.method === 'COD') {
+    const { codLimitPaise } = await deliveryRates(tx);
+    if (codLimitPaise && priced.totalPaise > codLimitPaise) throw new ApiError('cod_limit', `Cash on delivery is for orders up to ${money(codLimitPaise)}. Please pay online for this one.`, 409);
+  }
   return saveOrder(tx, o, priced);
 }
 

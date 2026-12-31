@@ -7,6 +7,8 @@
   const TODAY = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const FREE_SHIPPING_FROM = 499;
   const SHIPPING_FEE = 49;
+  /* The most that can be paid in cash at the door. 0 means no limit. */
+  const COD_LIMIT = 2000;
   /* The offer the website advertises. The admin can swap it for another code, so the wording follows it. */
   const OFFER = { code: 'FIRSTPAGE10', rate: 0.10, kind: 'percent', headline: '10% off', scope: 'your first order', firstOrder: true };
   const DEFAULT_OFFER = { ...OFFER };
@@ -303,6 +305,53 @@
   const booksBy = (author) => BOOKS.filter((b) => b.author === author.name);
 
   const bookById = (id) => BOOKS.find((b) => b.id === id);
+
+  /* ---- search that forgives spelling ---- */
+  const plain = (text) => String(text).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  /* Letters added, dropped, changed or swapped to turn one word into the other. */
+  function slips(a, b) {
+    const rows = [Array.from({ length: b.length + 1 }, (_, j) => j)];
+    for (let i = 1; i <= a.length; i += 1) {
+      rows[i] = [i];
+      for (let j = 1; j <= b.length; j += 1) {
+        const swap = i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1];
+        rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1), swap ? rows[i - 2][j - 2] + 1 : Infinity);
+      }
+    }
+    return rows[a.length][b.length];
+  }
+  /* Short words are not guessed at. The start of a longer word counts, because people search while typing. */
+  const near = (typed, word) => {
+    if (word.includes(typed)) return true;
+    if (typed.length < 4) return false;
+    const allowed = typed.length >= 8 ? 2 : 1;
+    return [word, word.slice(0, typed.length), word.slice(0, typed.length + 1)].some((part) => slips(typed, part) <= allowed);
+  };
+  /* Exact matches when there are any; only otherwise the near ones. Every typed word must be found. */
+  function search(list, query, textOf) {
+    const q = plain(query);
+    if (!q) return [...list];
+    const exact = list.filter((item) => plain(textOf(item)).includes(q));
+    if (exact.length) return exact;
+    const words = q.split(' ');
+    return list.filter((item) => { const text = plain(textOf(item)).split(' '); return words.every((typed) => text.some((word) => near(typed, word))); });
+  }
+
+  /* Two carts become one: every book from both, at the larger quantity. */
+  function mergeCarts(here, saved) {
+    const same = (a, b) => a.bookId === b.bookId && a.format === b.format;
+    return [...here.map((l) => ({ ...l, qty: Math.max(l.qty, saved.find((s) => same(s, l))?.qty || 0) })), ...saved.filter((s) => !here.some((l) => same(s, l)))];
+  }
+
+  /* ---- what to show next ---- */
+  const MOST_REMEMBERED = 10;
+  const remember = (seen, id) => [id, ...seen.filter((other) => other !== id)].slice(0, MOST_REMEMBERED);
+  /* Same writer first, then same subject, then subjects the reader has been looking at; newer books break ties. */
+  function recommend(of, seen = [], count = 4) {
+    const liked = new Set(seen.map((id) => bookById(id)?.genre));
+    const score = (b) => (b.author === of.author ? 8 : 0) + (b.genre === of.genre ? 4 : 0) + (liked.has(b.genre) ? 2 : 0) - (seen.includes(b.id) ? 16 : 0);
+    return BOOKS.filter((b) => b.id !== of.id && b.status !== 'draft').sort((a, b) => score(b) - score(a) || b.year - a.year).slice(0, count);
+  }
   const warehouseById = (id) => WAREHOUSES.find((w) => w.id === id);
   const isPincode = (value) => /^[1-9]\d{5}$/.test(value);
   const homeWarehouse = (pincode) => WAREHOUSES.find((w) => w.zones.includes(pincode[0])) || WAREHOUSES[0];
@@ -366,8 +415,8 @@
   const offerLine = () => `${offerHeadline()} ${OFFER.scope}`;
 
   const api = {
-    AUTHORS, authorByName, authorById, booksBy, OFFER, DEFAULT_OFFER, offerHeadline, offerLine, offerUsedUp, OFFERS, offerFor, offerProblem, discountFor, TODAY, FREE_SHIPPING_FROM, SHIPPING_FEE, FORMATS, WAREHOUSES, BOOKS,
-    newestFirst, isAdded, webAddress, outsideSale, cleanSales, bookById, warehouseById, isPincode, homeWarehouse, totalStock, route, subtotal, shippingFor, reviewData,
+    AUTHORS, authorByName, authorById, booksBy, OFFER, DEFAULT_OFFER, offerHeadline, offerLine, offerUsedUp, OFFERS, offerFor, offerProblem, discountFor, TODAY, FREE_SHIPPING_FROM, SHIPPING_FEE, COD_LIMIT, FORMATS, WAREHOUSES, BOOKS,
+    newestFirst, isAdded, webAddress, outsideSale, cleanSales, bookById, search, remember, recommend, mergeCarts, warehouseById, isPincode, homeWarehouse, totalStock, route, subtotal, shippingFor, reviewData,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

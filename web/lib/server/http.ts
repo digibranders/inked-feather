@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server.js';
 import { ZodError } from 'zod';
+import { alertError } from './error-alerts.ts';
 import { ApiError } from './errors.ts';
 import { staffFromToken, type StaffMember, type StaffSignIn } from './staff-auth.ts';
 
@@ -35,6 +36,7 @@ export const api = (handler: Handler): Handler => async (request) => {
     if (error instanceof ApiError) return json({ error: { code: error.code, message: error.message, retryIn: error.retryIn, fields: error.fields } }, error.status);
     if (isUnreadable(error)) return json({ error: { code: 'bad_request', message: 'The request could not be read.' } }, 400);
     console.error(`${request.method} ${request.nextUrl.pathname} failed:`, error);
+    await alertError(`${request.method} ${request.nextUrl.pathname}`, error);
     return json({ error: { code: 'unavailable', message: 'Something went wrong on our side. Please try again in a moment.' } }, 503);
   }
 };

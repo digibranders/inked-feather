@@ -3,17 +3,18 @@
 import { and, asc, desc, eq, inArray, isNotNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { database, type Database } from '../../db/client.ts';
-import { invoices, notices, orderEvents, orderLines, orders, payments, refunds, returns, shipments } from '../../db/schema.ts';
+import { invoices, notices, orderEvents, orderLines, orders, payments, refunds, returns, shipments, stock } from '../../db/schema.ts';
 import { claimOrders, countOnly, type Tx, type Visitor } from './customer-auth.ts';
 import { readPerson, refuse, type Address, type Fields } from './customer-details.ts';
 import { orderKey, orderLink, queueNotice, sendWaitingNotices } from './customer-notices.ts';
 import { alertAboutOrder } from './staff-alerts.ts';
 import { rupees, type Format } from './customer-pricing.ts';
-import { copiesOf, moveCopies } from './customer-stock.ts';
+import { copiesOf, moveCopies, lockShelves } from './customer-stock.ts';
 import { ApiError } from './errors.ts';
 import { creditOrder, creditReturn, issueInvoice, paidForLine } from './invoice-make.ts';
 import { hiddenRefundTo, readRefundTo } from './refund-to.ts';
 import { hashToken, sameHash } from './secrets.ts';
+import { settleExpired } from './payments.ts';
 
 type Reader = Database | Tx;
 type OrderRow = typeof orders.$inferSelect;
@@ -215,13 +216,22 @@ export const cancelByShop = (orderId: string, note: string, staffId: string | nu
   await also?.(tx);
 });
 
+/* This runs inside some customer requests too, so only a few payments are looked up each time. */
+const MOST_ASKS = 5;
+const ASK_AGAIN_MS = 5 * 60 * 1000;
+
 /* Unpaid orders hold their copies for half an hour. Each is released by itself, and safely even if this runs twice at once. */
 export async function releaseExpired(): Promise<number> {
   const db = database();
   const late = and(eq(orders.status, 'pending_payment'), isNotNull(orders.holdUntil), lt(orders.holdUntil, new Date()));
   const expired = await db.select({ id: orders.id }).from(orders).where(late).limit(200);
   let released = 0;
+  let asks = 0;
   for (const { id } of expired) {
+    const { verdict, asked } = await settleExpired(id, asks < MOST_ASKS);
+    if (asked) asks += 1;
+    if (verdict === 'keep' && asked) await db.update(orders).set({ holdUntil: new Date(Date.now() + ASK_AGAIN_MS) }).where(and(eq(orders.id, id), late));
+    if (verdict !== 'release') continue;
     await db.transaction(async (tx) => {
       const [order] = await tx.select().from(orders).where(and(eq(orders.id, id), late)).for('update');
       if (!order) return;
@@ -298,7 +308,8 @@ export async function moveOrder(orderId: string, to: NextStep, parcels: ParcelIn
 export interface CustomerReturn {
   /* "key" is what the API uses; "id" is the short number people read. */
   key: string; id: string; orderId: string; bookId: string; title: string; format: Format; qty: number; reason: string; reasonLabel: string; note: string;
-  status: ReturnStatus; rejectedReason: string; createdAt: string; refund: { amount: number; to: 'upi_or_bank' | 'original'; where: string }; events: { status: string; at: string }[];
+  status: ReturnStatus; rejectedReason: string; createdAt: string; resolution: 'refund' | 'replacement'; replacement: { courier: string; tracking: string } | null;
+  refund: { amount: number; to: 'upi_or_bank' | 'original'; where: string }; events: { status: string; at: string }[];
 }
 type LineRow = typeof orderLines.$inferSelect;
 interface ReturnRow { request: typeof returns.$inferSelect; line: LineRow; order: OrderRow }
@@ -325,10 +336,11 @@ async function viewReturns(db: Reader, rows: ReturnRow[]): Promise<CustomerRetur
   const allLines = await linesOf(db, orderIds);
   const owed = await db.select({ returnId: refunds.returnId, amount: refunds.amountPaise }).from(refunds).where(inArray(refunds.returnId, rows.map((r) => r.request.id)));
   return rows.map(({ request, line, order }) => {
-    const others = new Set(rows.filter((r) => r.order.id === order.id && !DEAD.includes(r.request.status) && r.request.createdAt < request.createdAt).map((r) => r.line.id));
+    const others = new Set(rows.filter((r) => r.order.id === order.id && r.request.resolution === 'refund' && !DEAD.includes(r.request.status) && r.request.createdAt < request.createdAt).map((r) => r.line.id));
     const amount = owed.find((o) => o.returnId === request.id)?.amount ?? returnWorth(order, line, allLines.filter((l) => l.orderId === order.id), others);
     return {
       key: request.id, id: `RT-${request.id.slice(0, 8).toUpperCase()}`, orderId: order.id, bookId: line.bookId, title: line.title, format: line.format, qty: request.qty,
+      resolution: request.resolution, replacement: request.replacementTracking ? { courier: request.replacementCourier, tracking: request.replacementTracking } : null,
       reason: request.reason, reasonLabel: label(RETURN_REASONS, request.reason), note: request.note, status: request.status, rejectedReason: request.rejectedReason ?? '', createdAt: request.createdAt.toISOString(),
       refund: { amount: rupees(amount), to: order.method === 'COD' ? 'upi_or_bank' : 'original', where: hiddenRefundTo(request.refundTo) },
       events: history.filter((e) => e.note === request.id).map((e) => ({ status: e.status.slice('return:'.length), at: e.createdAt.toISOString() })),
@@ -369,13 +381,13 @@ export async function returnOverview(visitor: Visitor): Promise<{ eligible: { or
 }
 
 const ReturnInput = z.object({
-  orderId: z.string(), bookId: z.string(), format: z.enum(['hardcover', 'paperback', 'ebook']).optional(), reason: z.string().catch(''), note: z.string().trim().catch(''), refundTo: z.unknown().optional(),
+  orderId: z.string(), bookId: z.string(), format: z.enum(['hardcover', 'paperback', 'ebook']).optional(), reason: z.string().catch(''), note: z.string().trim().catch(''), refundTo: z.unknown().optional(), resolution: z.enum(['refund', 'replacement']).catch('refund'),
 });
 
 export async function requestReturn(visitor: Visitor, input: unknown): Promise<CustomerReturn> {
   const parsed = ReturnInput.safeParse(input);
   if (!parsed.success) throw orderMissing();
-  const { orderId, bookId, format, reason, note, refundTo } = parsed.data;
+  const { orderId, bookId, format, reason, note, refundTo, resolution } = parsed.data;
   await ownOrder(database(), visitor, orderId);
   return database().transaction(async (tx) => {
     const order = await lockOrder(tx, orderId);
@@ -388,10 +400,11 @@ export async function requestReturn(visitor: Visitor, input: unknown): Promise<C
     if (!label(RETURN_REASONS, reason)) fields.reason = 'Choose a reason.';
     if (note.length > 300) fields.note = 'Keep this under 300 characters.';
     else if (reason === 'other' && note.length < 5) fields.note = 'Tell us a little more.';
+    if (resolution === 'replacement' && !REPLACEABLE.includes(reason)) fields.resolution = 'Only a damaged or wrong book can be replaced.';
     /* Cash has no payment to send money back to, so the customer says where it goes. */
     const cash = order.method === 'COD' ? readRefundTo(refundTo) : null;
     refuse({ ...fields, ...cash?.fields });
-    const [made] = await tx.insert(returns).values({ orderLineId: line.id, qty: line.qty, reason, note, refundTo: cash?.to ?? null }).returning({ id: returns.id });
+    const [made] = await tx.insert(returns).values({ orderLineId: line.id, qty: line.qty, reason, note, resolution, refundTo: cash?.to ?? null }).returning({ id: returns.id });
     if (!made) throw new Error('The return could not be saved');
     await addEvent(tx, orderId, 'return:requested', made.id);
     await queueNotice(tx, orderId, 'return_requested');
@@ -400,6 +413,17 @@ export async function requestReturn(visitor: Visitor, input: unknown): Promise<C
     if (!view) throw new Error('The return could not be read');
     return view;
   });
+}
+
+/* What the shop got wrong, so another copy puts it right. */
+const REPLACEABLE: readonly string[] = ['damaged', 'wrong_book'];
+
+/* What a book that has come back to us means in money: owed to the customer, and credited against the invoice. */
+async function giveBack(tx: Tx, order: OrderRow, all: ReturnRow[], line: LineRow, returnId: string): Promise<void> {
+  const back = new Set(all.filter((r) => r.request.id === returnId || (r.request.resolution === 'refund' && (r.request.status === 'received' || r.request.status === 'refunded'))).map((r) => r.line.id));
+  const lines = await linesOf(tx, [order.id]);
+  await oweRefund(tx, order.id, returnWorth(order, line, lines, back), returnId);
+  await creditReturn(tx, returnId, line, lastOneBack(line, lines, back));
 }
 
 const RETURN_AFTER = { approved: ['requested'], rejected: ['requested', 'approved', 'received'], received: ['approved'], closed: ['approved'] } as const satisfies Record<string, readonly ReturnStatus[]>;
@@ -423,13 +447,56 @@ export async function moveReturn(returnId: string, to: NextReturnStep, { staffId
     await tx.update(returns).set({ status: to, rejectedReason: to === 'rejected' ? reason.trim() : null, ...(DEAD.includes(to) ? { refundTo: null } : {}) }).where(eq(returns.id, returnId));
     if (to === 'received') {
       if ((restock ?? request.reason !== 'damaged') && line.editionId && line.warehouseId) await moveCopies(tx, 'returned', order.id, [{ editionId: line.editionId, warehouseId: line.warehouseId, qty: request.qty }], staffId);
-      const back = new Set(all.filter((r) => r.request.status === 'received' || r.request.status === 'refunded').map((r) => r.line.id));
-      const lines = await linesOf(tx, [order.id]);
-      await oweRefund(tx, order.id, returnWorth(order, line, lines, back), returnId);
-      await creditReturn(tx, returnId, line, lastOneBack(line, lines, back));
+      if (request.resolution === 'refund') await giveBack(tx, order, all, line, returnId);
     }
     await addEvent(tx, order.id, `return:${to}`, returnId, staffId);
     await queueNotice(tx, order.id, `return_${to}`);
+    await also?.(tx);
+  });
+}
+
+/* A returned book waiting for its replacement, locked with its order. */
+async function awaitingReplacement(tx: Tx, returnId: string): Promise<{ order: OrderRow; all: ReturnRow[]; current: ReturnRow }> {
+  const [found] = await returnRows(tx, eq(returns.id, returnId));
+  if (!found) throw new ApiError('not_found', 'We could not find that return.', 404);
+  const order = await lockOrder(tx, found.order.id);
+  const all = await returnRows(tx, eq(orders.id, order.id));
+  const current = all.find((r) => r.request.id === returnId);
+  if (!current || current.request.status !== 'received' || current.request.resolution !== 'replacement') throw wrongStep('This return is not waiting for a replacement.');
+  return { order, all, current };
+}
+
+const Replacement = Parcel.pick({ courier: true, tracking: true });
+
+/* A new copy goes out, from the warehouse that sent the first if it still has one. Nothing is charged or refunded. */
+export async function sendReplacement(returnId: string, parcel: unknown, { staffId = null, also }: { staffId?: string | null; also?: Also } = {}): Promise<void> {
+  const sent = Replacement.safeParse(parcel);
+  if (!sent.success) { refuse({ tracking: 'Enter the courier and tracking number.' }); return; }
+  await database().transaction(async (tx) => {
+    const { order, current: { line, request } } = await awaitingReplacement(tx, returnId);
+    if (!line.editionId) throw wrongStep('This book is no longer stocked. Refund it instead.');
+    await lockShelves(tx, [line.editionId]);
+    const shelves = await tx.select().from(stock).where(eq(stock.editionId, line.editionId));
+    const enough = shelves.filter((s) => s.onHand - s.reserved >= request.qty);
+    const from = enough.find((s) => s.warehouseId === line.warehouseId) ?? enough[0];
+    if (!from) throw new ApiError('out_of_stock', 'There is no copy left to send. Refund the customer instead.', 409);
+    const copies = [{ editionId: line.editionId, warehouseId: from.warehouseId, qty: request.qty }];
+    await moveCopies(tx, 'reserved', order.id, copies, staffId);
+    await moveCopies(tx, 'sold', order.id, copies, staffId);
+    await tx.update(returns).set({ status: 'replaced', replacementCourier: sent.data.courier, replacementTracking: sent.data.tracking, refundTo: null }).where(eq(returns.id, returnId));
+    await addEvent(tx, order.id, 'return:replaced', returnId, staffId);
+    await queueNotice(tx, order.id, 'return_replaced');
+    await also?.(tx);
+  });
+}
+
+export async function refundInstead(returnId: string, { staffId = null, also }: { staffId?: string | null; also?: Also } = {}): Promise<void> {
+  await database().transaction(async (tx) => {
+    const { order, all, current: { line } } = await awaitingReplacement(tx, returnId);
+    await tx.update(returns).set({ resolution: 'refund' }).where(eq(returns.id, returnId));
+    await giveBack(tx, order, all, line, returnId);
+    await addEvent(tx, order.id, 'return:received', returnId, staffId);
+    await queueNotice(tx, order.id, 'return_received');
     await also?.(tx);
   });
 }

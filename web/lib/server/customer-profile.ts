@@ -1,9 +1,9 @@
 /* What a signed-in customer keeps with us: their details, up to five addresses and the books they saved. */
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { database } from '../../db/client.ts';
-import { addresses, books, favourites, users } from '../../db/schema.ts';
-import type { Tx } from './customer-auth.ts';
+import { addresses, books, customerRecords, favourites, messages, newsletter, orderLines, orders, payments, refunds, returns, signInCodes, stockAlerts, users } from '../../db/schema.ts';
+import type { Tx, Visitor } from './customer-auth.ts';
 import { readAddress, readPerson, refuse, type Address } from './customer-details.ts';
 import { ApiError } from './errors.ts';
 
@@ -109,4 +109,40 @@ export async function mergeFavourites(userId: string, bookIds: string[]): Promis
     if (real.length) await database().insert(favourites).values(real.map(({ bookId }) => ({ userId, bookId }))).onConflictDoNothing();
   }
   return listFavourites(userId);
+}
+
+/* ---- closing an account ---- */
+const OPEN_ORDERS = ['pending_payment', 'confirmed', 'paid', 'packed', 'shipped'] as const;
+const OPEN_RETURNS = ['requested', 'approved', 'received'] as const;
+
+/* Removes the person, their addresses, saved books, reviews, sign-ins and mailing list entry. Orders and invoices are records
+   of sales that tax law requires, so they stay, no longer tied to an account. */
+export async function deleteAccount(visitor: Visitor): Promise<void> {
+  const { userId } = visitor;
+  if (!userId) throw new ApiError('auth_required', 'Sign in to continue.', 401);
+  await database().transaction(async (tx) => {
+    const [person] = await tx.select().from(users).where(eq(users.id, userId)).for('update');
+    if (!person) throw new ApiError('auth_required', 'Sign in to continue.', 401);
+    const [held] = person.phone ? await tx.select({ id: customerRecords.id }).from(customerRecords).where(and(eq(customerRecords.phone, person.phone), isNotNull(customerRecords.blockedAt))) : [];
+    if (person.blockedAt || held) throw new ApiError('account_held', 'This account cannot be deleted here. Please write to us from the contact page.', 409);
+
+    const mine = or(eq(orders.userId, userId), person.email ? eq(orders.email, person.email) : undefined, person.phone ? eq(orders.phone, person.phone) : undefined);
+    const [open] = await tx.select({ id: orders.id }).from(orders).where(and(mine, inArray(orders.status, [...OPEN_ORDERS]))).limit(1);
+    const [returning] = await tx.select({ id: returns.id }).from(returns).innerJoin(orderLines, eq(orderLines.id, returns.orderLineId)).innerJoin(orders, eq(orders.id, orderLines.orderId))
+      .where(and(mine, inArray(returns.status, [...OPEN_RETURNS]))).limit(1);
+    const [owed] = await tx.select({ id: refunds.id }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId)).innerJoin(orders, eq(orders.id, payments.orderId))
+      .where(and(mine, inArray(refunds.status, ['due', 'sent', 'failed']))).limit(1);
+    if (open || returning || owed) throw new ApiError('order_open', 'You have an order, return or refund still open. You can delete your account once it is finished.', 409);
+
+    const contacts = [person.email, person.phone].filter((value): value is string => Boolean(value));
+    if (contacts.length) await tx.delete(signInCodes).where(inArray(signInCodes.target, contacts));
+    if (person.email) {
+      await tx.delete(newsletter).where(eq(newsletter.email, person.email));
+      await tx.delete(stockAlerts).where(eq(stockAlerts.email, person.email));
+      await tx.delete(messages).where(eq(messages.email, person.email));
+    }
+    await tx.update(orders).set({ userId: null }).where(eq(orders.userId, userId));
+    /* Sign-ins, addresses, saved books and reviews go with the account. */
+    await tx.delete(users).where(eq(users.id, userId));
+  });
 }

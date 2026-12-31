@@ -213,6 +213,7 @@
       if (api.remote) {
         state.sms = Boolean(me.sms);
         state.gateway = me.gateway || null;
+        await adoptAccountCart();
         if (Array.isArray(me.favourites)) takeFavourites(me.favourites);
         await readPush(me.push);
       }
@@ -304,6 +305,7 @@
     if (cleanup) cleanup();
     document.body.removeAttribute('data-hero-detail');
     const view = resolve();
+    if (!keepPlace && currentBookId() && D.bookById(currentBookId())) U.viewed(currentBookId());
     const scroll = root.scrollY;
     main.innerHTML = view.html;
     document.title = view.title === 'Inked Feather Publication' ? view.title : `${view.title} | Inked Feather`;
@@ -395,6 +397,48 @@
       if (save && items) items.before(save);
       if (push && items) items.before(push);
     }
+  }
+
+  /* ---- the cart on the account ----
+     The first time someone signs in here, the two carts are added together. After that the account's copy is the truth, so a
+     book removed on one device does not come back from another. "agreed" is what both sides last held. */
+  const SYNC_KEY = 'if-cart-synced';
+  const SEND_AFTER = 800;
+  let agreed = null;
+  let sendTimer = 0;
+  const cartLinesNow = () => state.cart.map(({ bookId, format, qty }) => ({ bookId, format, qty }));
+  const whoIsIn = () => state.session.email || state.session.phone;
+  const readSync = () => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch { return {}; } };
+  function noteAgreed(lines) {
+    agreed = JSON.stringify(lines);
+    try { localStorage.setItem(SYNC_KEY, JSON.stringify({ who: whoIsIn(), lines })); } catch { /* storage is full or blocked */ }
+  }
+
+  async function sendCart() {
+    const lines = cartLinesNow();
+    if (agreed === null || !whoIsIn() || JSON.stringify(lines) === agreed) return;
+    /* A failed send leaves "agreed" behind, so the next change, or the next visit, sends it again. */
+    try { await api.cart.save(lines); noteAgreed(lines); } catch { /* offline */ }
+  }
+  root.IFOnCartSaved = () => {
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(sendCart, SEND_AFTER);
+  };
+
+  async function adoptAccountCart() {
+    if (!api.cart || !whoIsIn()) return;
+    let saved;
+    try { saved = await api.cart.get(); } catch { return; }
+    state.reminders = saved.reminders;
+    const before = readSync();
+    const here = cartLinesNow();
+    const lines = before.who !== whoIsIn() ? D.mergeCarts(state.cart, saved.lines)
+      : JSON.stringify(here) !== JSON.stringify(before.lines) ? state.cart : saved.lines;
+    state.cart = lines.filter((l) => { const b = D.bookById(l.bookId); return b && b.status !== 'draft' && b.prices[l.format]; })
+      .map((l) => (state.cart.find((c) => c.bookId === l.bookId && c.format === l.format)?.selected === false ? { ...l, selected: false } : { ...l }));
+    noteAgreed(saved.lines);
+    updateCount();
+    await sendCart();
   }
 
   function updateCount() {
@@ -872,6 +916,21 @@
     },
     'resend-code': (el) => resendCode(el),
     'sign-out': () => U.openSheet('Sign out?', V.signOutConfirm(), { popup: true }),
+    'delete-account': () => U.openSheet('Delete your account?', V.deleteConfirm(), { popup: true }),
+    'confirm-delete-account': async (el) => {
+      el.disabled = true;
+      try {
+        await favouriteSaving;
+        await api.auth.deleteAccount();
+      } catch (error) { U.closeSheet(); U.toast(apiMessage(error)); return; }
+      U.closeSheet();
+      forgetAccountHere();
+      U.toast('Your account is deleted.');
+      location.hash = '#/';
+    },
+    'cart-reminders': async (el) => {
+      try { state.reminders = (await api.cart.reminders(el.checked)).reminders; } catch (error) { el.checked = !el.checked; U.toast(apiMessage(error)); }
+    },
     'push-on': pushOn,
     'push-off': pushOff,
     'confirm-sign-out': async () => {
@@ -880,20 +939,7 @@
         await favouriteSaving;
         await api.auth.signOut();
       } catch (error) { U.toast(apiMessage(error)); return; }
-      /* Signing out ended them on the server. The browser lets go of its side too. */
-      if (state.push === 'on') { state.push = 'off'; stopPushHere(); }
-      state.session.phone = '';
-      state.session.email = '';
-      state.typedContact = { phone: '', email: '' };
-      saveTypedContact();
-      state.myOrders = null;
-      state.profile = null;
-      state.orderView = null;
-      state.returns = null;
-      pendingPayment = null;
-      attempt = null;
-      /* Saved books belong to the account, so they do not stay behind for the next person on this device. */
-      if (api.favourites) takeFavourites([]);
+      forgetAccountHere();
       U.toast('You are signed out.');
       await navigate({ keepPlace: true });
     },
@@ -1169,6 +1215,7 @@
 
   document.addEventListener('change', (event) => {
     const el = event.target;
+    if (el.dataset.action === 'cart-reminders') { actions['cart-reminders'](el); return; }
     if (el.dataset.action !== 'format') return;
     const bookId = el.dataset.book;
     const format = el.value;
@@ -1427,6 +1474,27 @@
     saveTypedContact();
   }
 
+  /* The account is gone from the server's side. The browser lets go of its own. */
+  function forgetAccountHere() {
+    /* The cart went with the account, so it does not stay behind for the next person on this device. */
+    if (readSync().who) { state.cart = []; localStorage.removeItem(SYNC_KEY); }
+    agreed = null;
+    state.reminders = false;
+    if (state.push === 'on') { state.push = 'off'; stopPushHere(); }
+    state.session.phone = '';
+    state.session.email = '';
+    state.typedContact = { phone: '', email: '' };
+    saveTypedContact();
+    state.myOrders = null;
+    state.profile = null;
+    state.orderView = null;
+    state.returns = null;
+    pendingPayment = null;
+    attempt = null;
+    /* Saved books belong to the account, so they do not stay behind for the next person on this device. */
+    if (api.favourites) takeFavourites([]);
+  }
+
   function showSignIn() {
     if (api.remote && !state.sms) signin.mode = 'email';
     U.openSheet('Sign in', V.signInHtml({ mode: signin.mode, ...state.typedContact, guest: signin.then === 'checkout' }), { popup: true });
@@ -1448,8 +1516,43 @@
     focusSignInField();
   }
 
+  /* Cashfree's window, loaded only when someone is about to pay. */
+  const CASHFREE_SDK = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+  const NO_WINDOW = 'The payment window could not open. Check your internet and try again.';
+  let cashfreeLoad = null;
+  function loadCashfree() {
+    if (root.Cashfree) return Promise.resolve(root.Cashfree);
+    cashfreeLoad = cashfreeLoad || new Promise((resolve, reject) => {
+      const tag = document.createElement('script');
+      const fail = () => { cashfreeLoad = null; tag.remove(); reject(new Error(NO_WINDOW)); };
+      tag.src = CASHFREE_SDK;
+      tag.onload = () => (root.Cashfree ? resolve(root.Cashfree) : fail());
+      tag.onerror = fail;
+      document.head.append(tag);
+    });
+    return cashfreeLoad;
+  }
+
+  /* The sheet closes first, so it does not cover Cashfree's window. Whatever that window says, our server is asked. */
+  let paying = false;
+  async function payWithCashfree(placed) {
+    if (paying) return;
+    paying = true;
+    pendingPayment = placed;
+    U.closeSheet();
+    try {
+      const Cashfree = await loadCashfree();
+      await Cashfree({ mode: placed.payment.mode }).checkout({ paymentSessionId: placed.payment.sessionId, redirectTarget: '_modal' });
+      await api.payments.verify({ orderId: placed.orderId });
+      finishOrder(placed.orderId, placed.lines);
+    } catch (error) {
+      openPayment(placed, { error: apiMessage(error) });
+    } finally { paying = false; }
+  }
+
   function openPayment(placed, options = {}) {
     pendingPayment = placed;
+    if (placed.payment.sessionId && !options.error) { payWithCashfree(placed); return; }
     U.openSheet('Pay securely', V.paymentHtml(placed, options));
     $('#sheet input')?.focus();
   }
@@ -1621,6 +1724,7 @@
   }
 
   async function payNow(form) {
+    if (pendingPayment?.payment.sessionId) { await payWithCashfree(pendingPayment); return; }
     const checks = api.remote ? {} : form.elements.upi
       ? { upi: [(v) => /^[\w.-]{2,}@[a-z]{2,}$/i.test(v), 'Enter a UPI ID such as name@bank.'] }
       : {
@@ -1684,12 +1788,13 @@
     const button = form.querySelector('button[type=submit]');
     const reason = (form.querySelector('input[name=reason]:checked') || {}).value || '';
     const [bookId, format] = form.elements.book.value.split('|');
+    const resolution = (form.querySelector('input[name=resolution]:checked') || {}).value;
     button.disabled = true;
     form.querySelectorAll('.field-error').forEach((note) => { note.hidden = true; });
     const typed = (name) => form.elements[name].value;
     const refundTo = form.elements.refundKind ? { kind: typed('refundKind'), upi: typed('upi'), name: typed('accountName'), account: typed('account'), ifsc: typed('ifsc') } : null;
     try {
-      await api.returns.request({ orderId: form.dataset.order, bookId, ...(format ? { format } : {}), reason, note: form.elements.note.value, ...(refundTo ? { refundTo } : {}) });
+      await api.returns.request({ orderId: form.dataset.order, bookId, ...(format ? { format } : {}), reason, note: form.elements.note.value, ...(resolution ? { resolution } : {}), ...(refundTo ? { refundTo } : {}) });
       U.closeSheet();
       await navigate({ keepPlace: true });
       U.toast('Return requested. We will email you the next steps.');
@@ -1905,6 +2010,9 @@
     button.textContent = 'Verifying…';
     try {
       await api.auth.verify({ ...(signin.mode === 'email' ? { email: signin.email } : { phone: signin.phone }), code: input.value });
+      state.session.email = signin.mode === 'email' ? signin.email : '';
+      state.session.phone = signin.mode === 'email' ? '' : signin.phone;
+      await adoptAccountCart();
       /* Books saved before signing in join the ones on the account. */
       if (api.favourites) await api.favourites.merge(state.favourites).then(takeFavourites).catch(() => U.toast('You are signed in, but we could not add the books you saved here.'));
       stopCodeHelpers();

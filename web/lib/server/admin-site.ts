@@ -95,6 +95,8 @@ const cutoff = z.string().regex(/^(12 noon|([1-9]|1[0-2]) (am|pm))$/, 'Write cut
 export const SettingsInput = z.object({
   shippingFee: z.number({ error: 'Delivery fee is a whole number of rupees, or 0' }).int().min(0).max(10_000),
   freeFrom: z.number({ error: 'Free delivery level is a whole number of rupees' }).int().min(0).max(1_000_000),
+  /* Left out, what was saved before stays. */
+  codLimit: z.number({ error: 'Cash on delivery limit is a whole number of rupees, or 0 for none' }).int().min(0).max(1_000_000).optional(),
   tds: z.number({ error: 'Tax deducted is from 0 to 30 percent' }).min(0).max(30, 'Tax deducted is from 0 to 30 percent'),
   gstin: z.string().trim().toUpperCase().refine((v) => !v || /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(v), 'That GSTIN does not have the 15-character format'),
   address: z.string().trim().max(200),
@@ -113,7 +115,9 @@ export async function saveSettings(input: z.infer<typeof SettingsInput>, person:
     const places = await lockWarehouses(tx);
     if (places.length !== Object.keys(input.zones).length || places.some((w) => !input.zones[w.id] || !input.cutoff[w.id])) throw new ApiError('changed', 'The list of warehouses has changed. Reload this page and try again.', 409);
     for (const w of places) await tx.update(warehouses).set({ zones: input.zones[w.id], cutoff: input.cutoff[w.id] }).where(eq(warehouses.id, w.id));
-    await setValue(tx, 'delivery', { feePaise: input.shippingFee * 100, freeFromPaise: input.freeFrom * 100 });
+    const [delivery] = await tx.select({ value: settings.value }).from(settings).where(eq(settings.key, 'delivery'));
+    const codLimitPaise = input.codLimit === undefined ? (delivery?.value as { codLimitPaise?: number } | undefined)?.codLimitPaise : input.codLimit * 100;
+    await setValue(tx, 'delivery', { feePaise: input.shippingFee * 100, freeFromPaise: input.freeFrom * 100, ...(codLimitPaise === undefined ? {} : { codLimitPaise }) });
     const [before] = await tx.select({ value: settings.value }).from(settings).where(eq(settings.key, 'business'));
     const alerts = input.alerts ?? (before?.value as { alerts?: string[] } | undefined)?.alerts ?? [];
     await setValue(tx, 'business', { tds: input.tds, gstin: input.gstin, address: input.address, alerts });
