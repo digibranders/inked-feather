@@ -2244,6 +2244,8 @@
     U.closeSheet();
     root.IFReader.close();
     $('#topbar').classList.remove('hidden');
+    /* The cart and checkout already show what was added, and the message would cover their first field. */
+    if (/^#\/(cart|checkout)\b/.test(location.hash)) hideAdded();
     changePage(event.oldURL);
   });
 
