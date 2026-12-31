@@ -179,3 +179,9 @@
 .ov-stats + .ov-flow { margin-top: 12px; }
 .ov-flow + .cols, .ov-stats + .cols { margin-top: 12px; }
 .ov-card p { margin: 0; }
+
+/* The page stays where it is behind the search box, a side panel or a preview. The scrollbar's room is
+   kept, so nothing shifts sideways while the page is held. */
+html { scrollbar-gutter: stable; }
+html:has(dialog[open]) { overflow: hidden; }
+dialog, .palette-list, .drawer-body { overscroll-behavior: contain; }
